@@ -1,11 +1,15 @@
 
 import os
+from contextlib import asynccontextmanager
 
 import httpx
 from sarvamai import SarvamAI
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form,HTTPException, UploadFile, Response
+from database import create_database
+from employee_routes import router as employee_router
+import models  # Register SQLAlchemy models before create_all runs.
 
 # Load environment variables from .env
 load_dotenv()
@@ -15,7 +19,14 @@ SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
 SARVAM_MODEL = "sarvam-105b-conversations"
 PRISMA_MODEL = os.getenv("PRISMA_MODEL", "prisma-v3.0")
 
-app = FastAPI(title="VoxoraOS API")
+@asynccontextmanager
+async def lifespan(_app):
+    create_database()
+    yield
+
+
+app = FastAPI(title="VoxoraOS API", lifespan=lifespan)
+app.include_router(employee_router)
 
 
 @app.get("/")

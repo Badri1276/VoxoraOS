@@ -1,0 +1,34 @@
+"""Pydantic request and response schemas for employee endpoints."""
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+
+class EmployeeCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=80)
+    role: str = Field(min_length=1, max_length=100)
+    instructions: str = Field(min_length=1, max_length=5000)
+    language: str = Field(default="te-IN", min_length=2, max_length=35)
+    code_mixing: StrictBool = False
+    voice: str = Field(default="Nalini", min_length=1, max_length=80)
+
+
+class EmployeeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    role: str
+    instructions: str
+    language: str
+    code_mixing: bool
+    voice: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class EmployeeListResponse(BaseModel):
+    employees: list[EmployeeRead]
