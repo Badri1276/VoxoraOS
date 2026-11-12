@@ -1,0 +1,35 @@
+.env
+venv/
+__pycache__/
+*.pyc
+
+# Node.js / Next.js
+node_modules/
+.next/
+dist/
+build/
+coverage/
+
+# Environment variables
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Python testing
+.pytest_cache/
+
+# Generated audio (exclude only if not needed in the repository)
+# *.wav
+# *.mp3
+
+# Local editor settings
+.vscode/
+
+# Generated test audio
+*.wav
+*.mp3
+
+# Next.js build output
+.next/

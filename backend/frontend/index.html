@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7fb">
+  <meta name="description" content="VoxoraOS — your AI voice employee workspace.">
+  <title>VoxoraOS — Workspace</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <a class="brand" href="#home" aria-label="VoxoraOS home"><span class="brand-mark"><svg viewBox="0 0 32 32"><path d="M7 10v12M12 6v20M17 11v10M22 4v24M27 12v8"/></svg></span><span class="brand-name">voxora<span>OS</span></span></a>
+      <div class="workspace-switcher"><div class="workspace-avatar">V</div><div class="workspace-copy"><strong>Your workspace</strong><span>VoxoraOS workspace</span></div><button class="icon-button workspace-more" aria-label="Workspace options"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button></div>
+      <div class="nav-label">WORKSPACE</div>
+      <nav class="nav-list">
+        <a class="nav-item is-active" href="#home" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Overview</span></a>
+        <a class="nav-item" href="#employees"><svg viewBox="0 0 24 24"><path d="M12 3v2m0 14v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M3 12h2m14 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/><circle cx="12" cy="12" r="5"/></svg><span>Voice employees</span><span class="nav-count">0</span></a>
+        <a class="nav-item" href="#activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Call activity</span></a>
+        <a class="nav-item" href="#knowledge"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8m-8 4h8"/></svg><span>Knowledge base</span></a>
+      </nav>
+      <div class="nav-label nav-label-lower">PREFERENCES</div>
+      <nav class="nav-list"><a class="nav-item" href="#settings"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 15 .1.1a1.7 1.7 0 0 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 0 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 0 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 0 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 0 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V2a1.7 1.7 0 0 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 0 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 0 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z"/></svg><span>Settings</span></a></nav>
+      <div class="sidebar-bottom">
+        <div class="help-card"><div class="help-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.5 1.5c-.9 1-2.1 1.1-2.1 2.8M12 17h.01"/></svg></div><strong>Need a hand?</strong><span>We’re here to help you get started.</span><a href="mailto:support@voxoraos.com">Visit help center <span>↗</span></a></div>
+        <button class="profile-row"><span class="profile-avatar">YO</span><span class="profile-copy"><strong>Your profile</strong><small>Workspace owner</small></span><svg class="profile-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg></button>
+      </div>
+    </aside>
+    <main class="main-panel" id="home">
+      <header class="topbar">
+        <button class="icon-button menu-toggle" id="menu-toggle" aria-label="Open navigation" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+        <div class="breadcrumbs"><span>Workspace</span><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg><strong>Overview</strong></div>
+        <div class="topbar-actions"><span class="status-pill"><span></span>Getting started</span><button class="icon-button theme-toggle" id="theme-toggle" aria-label="Switch to dark theme" title="Switch theme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button><button class="icon-button notification-button" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button></div>
+      </header>
+      <div class="page-content">
+        <section class="welcome-row"><div><div class="eyebrow"><span class="eyebrow-dot"></span>YOUR AI WORKSPACE</div><h1>Welcome to VoxoraOS <span class="wave">✦</span></h1><p class="welcome-subtitle">Your voice team starts here. Set up an AI employee to help your business grow.</p></div><button class="button button-primary" id="create-button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Create voice employee</button></section>
+        <section class="setup-banner" aria-label="Getting started"><div class="banner-art" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="banner-core"><svg viewBox="0 0 32 32"><path d="M7 11v10M12 7v18M17 12v8M22 5v22M27 11v10"/></svg></span></div><div class="banner-copy"><div class="banner-kicker">A GREAT PLACE TO BEGIN</div><h2>Meet your first voice employee</h2><p>Give your AI employee a role, share what they need to know, and let them handle the conversations that matter.</p><button class="text-button" id="setup-button">Start with the basics <span>→</span></button></div><div class="banner-steps" aria-label="Setup steps"><div class="step is-current"><span>1</span><div><strong>Choose a role</strong><small>Tell us what they’ll do</small></div></div><div class="step"><span>2</span><div><strong>Share your knowledge</strong><small>Add your business details</small></div></div><div class="step"><span>3</span><div><strong>Ready for a call</strong><small>Review and go live</small></div></div></div></section>
+        <section class="section-heading"><div><h2>Your workspace</h2><p>Everything you need to manage your voice team.</p></div><button class="subtle-link" type="button">Explore workspace <span>→</span></button></section>
+        <section class="feature-grid" aria-label="Workspace features">
+          <a class="feature-card feature-violet" href="#employees"><div class="feature-top"><span class="feature-icon"><svg viewBox="0 0 24 24"><path d="M12 3v2m0 14v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M3 12h2m14 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/><circle cx="12" cy="12" r="5"/></svg></span><span class="feature-arrow">↗</span></div><h3>Voice employees</h3><p>Create helpful AI teammates for calls, questions, and follow-ups.</p><span class="feature-foot">Get your first employee ready <b>→</b></span></a>
+          <a class="feature-card feature-blue" href="#knowledge"><div class="feature-top"><span class="feature-icon"><svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8m-8 4h8"/></svg></span><span class="feature-arrow">↗</span></div><h3>Business knowledge</h3><p>Keep your business details in one place for your team to use.</p><span class="feature-foot">Add your first resource <b>→</b></span></a>
+          <a class="feature-card feature-amber" href="#activity"><div class="feature-top"><span class="feature-icon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span class="feature-arrow">↗</span></div><h3>Call activity</h3><p>See conversations and follow what your AI employees are handling.</p><span class="feature-foot">Your activity will appear here <b>→</b></span></a>
+        </section>
+        <section class="activity-panel" id="activity"><div class="activity-heading"><div><h2>Recent activity</h2><p>Keep up with what’s happening across your workspace.</p></div><button class="button button-secondary" type="button" disabled>View all activity</button></div><div class="empty-activity"><span class="empty-icon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><strong>Your activity will show up here</strong><span>Once your first voice employee is live, you’ll see their conversations here.</span></div></section>
+        <footer class="page-footer"><span>VoxoraOS <span class="footer-dot">·</span> Your business, always in good hands.</span><span>Made for people, powered by AI <span class="footer-spark">✦</span></span></footer>
+      </div>
+    </main>
+  </div>
+  <div class="mobile-scrim" id="mobile-scrim"></div><div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
