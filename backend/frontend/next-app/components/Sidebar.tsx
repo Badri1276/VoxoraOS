@@ -1,14 +1,22 @@
 import { Icon, type IconName } from "@/components/Icon";
+import { useEmployees } from "@/components/EmployeeProvider";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 type SidebarProps = { open: boolean; onClose: () => void };
-const workspaceItems: { label: string; icon: IconName; active?: boolean; count?: string }[] = [
+const workspaceItems: { label: string; icon: IconName; active?: boolean }[] = [
   { label: "Overview", icon: "overview", active: true },
-  { label: "Voice employees", icon: "voice", count: "0" },
+  { label: "Voice employees", icon: "voice" },
   { label: "Call activity", icon: "activity" },
+  { label: "Leads", icon: "leads" },
   { label: "Knowledge base", icon: "knowledge" },
+  { label: "Workflow automation", icon: "workflows" },
 ];
 
 export function Sidebar({ open, onClose }: SidebarProps) {
+  const { employees, status } = useEmployees();
+  const pathname = usePathname();
+
   return (
     <>
       <aside className={`sidebar${open ? " is-open" : ""}`} aria-label="Main navigation">
@@ -19,10 +27,20 @@ export function Sidebar({ open, onClose }: SidebarProps) {
         <div className="workspace-switcher"><div className="workspace-avatar">V</div><div className="workspace-copy"><strong>Your workspace</strong><span>VoxoraOS workspace</span></div><span className="icon-button workspace-more" aria-hidden="true"><Icon name="more" /></span></div>
         <div className="nav-label">WORKSPACE</div>
         <nav className="nav-list">
-          {workspaceItems.map((item) => item.active ? (
-            <a className="nav-item is-active" href="#home" aria-current="page" key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></a>
+          {workspaceItems.map((item) => item.label === "Overview" ? (
+            <Link className={`nav-item${pathname === "/" ? " is-active" : ""}`} href="/" aria-current={pathname === "/" ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
+          ) : item.label === "Voice employees" ? (
+            <Link className={`nav-item${pathname.startsWith("/employees") ? " is-active" : ""}`} href="/employees" aria-current={pathname.startsWith("/employees") ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span><span className="nav-count">{status === "success" ? employees.length : status === "loading" ? "…" : "—"}</span></Link>
+          ) : item.label === "Call activity" ? (
+            <Link className={`nav-item${pathname.startsWith("/calls") ? " is-active" : ""}`} href="/calls" aria-current={pathname.startsWith("/calls") ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
+          ) : item.label === "Leads" ? (
+            <Link className={`nav-item${pathname.startsWith("/leads") ? " is-active" : ""}`} href="/leads" aria-current={pathname.startsWith("/leads") ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
+          ) : item.label === "Workflow automation" ? (
+            <Link className={`nav-item${pathname.startsWith("/workflows") ? " is-active" : ""}`} href="/workflows" aria-current={pathname.startsWith("/workflows") ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
+          ) : item.label === "Knowledge base" ? (
+            <Link className={`nav-item${pathname.startsWith("/knowledge") ? " is-active" : ""}`} href="/knowledge" aria-current={pathname.startsWith("/knowledge") ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
           ) : (
-            <button className="nav-item" type="button" disabled aria-disabled="true" key={item.label} title={`${item.label} is not available yet`}><Icon name={item.icon} /><span>{item.label}</span>{item.count && <span className="nav-count">{item.count}</span>}</button>
+            <button className="nav-item" type="button" disabled aria-disabled="true" key={item.label} title={`${item.label} is not available yet`}><Icon name={item.icon} /><span>{item.label}</span>{item.label === "Voice employees" && <span className="nav-count">{status === "success" ? employees.length : status === "loading" ? "…" : "—"}</span>}</button>
           ))}
         </nav>
         <div className="nav-label nav-label-lower">PREFERENCES</div>

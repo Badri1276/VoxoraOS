@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Generator
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 load_dotenv()
@@ -36,6 +36,17 @@ if is_sqlite:
 engine = create_engine(
     DATABASE_URL,
     connect_args={"check_same_thread": False} if is_sqlite else {},
+    pool_pre_ping=True,
+    **(
+        {}
+        if is_sqlite
+        else {
+            "pool_size": int(os.getenv("VOXORA_DB_POOL_SIZE", "5")),
+            "max_overflow": int(os.getenv("VOXORA_DB_MAX_OVERFLOW", "10")),
+            "pool_timeout": int(os.getenv("VOXORA_DB_POOL_TIMEOUT", "30")),
+            "pool_recycle": int(os.getenv("VOXORA_DB_POOL_RECYCLE", "1800")),
+        }
+    ),
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
@@ -53,6 +64,62 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def create_database() -> None:
-    """Create any registered tables if they do not exist yet."""
-    Base.metadata.create_all(bind=engine)
+def _ensure_legacy_columns(connection) -> None:
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+    if "employees" in tables:
+        employee_columns = {column["name"] for column in inspector.get_columns("employees")}
+        if "is_active" not in employee_columns:
+            declaration = "BOOLEAN NOT NULL DEFAULT 1" if is_sqlite else "BOOLEAN NOT NULL DEFAULT TRUE"
+            connection.execute(text(f"ALTER TABLE employees ADD COLUMN is_active {declaration}"))
+    tenant_tables = {"workflow_events", "leads", "call_records", "employees"}
+    for table_name in tenant_tables & tables:
+        columns = {column["name"] for column in inspect(connection).get_columns(table_name)}
+        if "tenant_id" not in columns:
+            connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN tenant_id VARCHAR(80) NOT NULL DEFAULT 'default'"))
+    if "call_recovery_policies" in tables:
+        policy_columns = {column["name"] for column in inspect(connection).get_columns("call_recovery_policies")}
+        for name, declaration in {
+            "sms_sender_number": "VARCHAR(30)",
+            "business_name": "VARCHAR(120)",
+            "alert_email": "VARCHAR(254)",
+            "booking_url": "VARCHAR(500)",
+        }.items():
+            if name not in policy_columns:
+                connection.execute(text(f"ALTER TABLE call_recovery_policies ADD COLUMN {name} {declaration}"))
+    if "leads" not in tables:
+        return
+    # Additive migration for workflow fields. Existing lead data is retained.
+    existing = {column["name"] for column in inspect(connection).get_columns("leads")}
+    additions = {
+        "email": "VARCHAR(254)",
+        "priority": "VARCHAR(20) NOT NULL DEFAULT 'normal'",
+        "intent": "VARCHAR(80)",
+        "follow_up_at": "TIMESTAMP",
+        "notes": "TEXT",
+        "updated_at": "TIMESTAMP",
+    }
+    for name, declaration in additions.items():
+        if name not in existing:
+            connection.execute(text(f"ALTER TABLE leads ADD COLUMN {name} {declaration}"))
+            if name == "updated_at":
+                connection.execute(text("UPDATE leads SET updated_at = created_at WHERE updated_at IS NULL"))
+
+
+def ensure_legacy_columns(bind=None) -> None:
+    """Apply the existing non-destructive schema additions to an engine or connection."""
+    if bind is None:
+        bind = engine
+    if isinstance(bind, Engine):
+        with bind.begin() as connection:
+            _ensure_legacy_columns(connection)
+    else:
+        _ensure_legacy_columns(bind)
+
+
+def create_database(bind=None) -> None:
+    """Create registered tables and apply additive legacy updates."""
+    if bind is None:
+        bind = engine
+    Base.metadata.create_all(bind=bind)
+    ensure_legacy_columns(bind)

@@ -1,0 +1,17 @@
+{
+  "name": "VoxoraOS - CRM Synchronization",
+  "nodes": [
+    {"parameters":{"httpMethod":"POST","path":"voxoraos/crm-synchronization","responseMode":"responseNode","options":{}},"id":"crm-webhook","name":"VoxoraOS Webhook","type":"n8n-nodes-base.webhook","typeVersion":2,"position":[-620,0],"webhookId":"voxoraos-crm-synchronization"},
+    {"parameters":{"mode":"runOnceForAllItems","jsCode":"const event = $json.body ?? $json; const required = ['schema_version','event_id','event_key','tenant_id','event_type','occurred_at','source','data']; const missing = required.filter((key) => event[key] === undefined || event[key] === null); if (missing.length) throw new Error('Invalid VoxoraOS event: missing ' + missing.join(', ')); if (event.event_type !== 'lead.qualified') throw new Error('Expected lead.qualified'); return [{ json: event }];"},"id":"crm-validate","name":"Validate VoxoraOS Event","type":"n8n-nodes-base.code","typeVersion":2,"position":[-390,0]},
+    {"parameters":{"mode":"runOnceForAllItems","jsCode":"const event = $json; const lead = event.data; if (!lead.email) throw new Error('CRM synchronization requires data.email'); const name = (lead.customer_name || '').trim().split(/\\s+/); return [{ json: { ...event, hubspot: { inputs: [{ id: lead.email, idProperty: 'email', properties: { email: lead.email, firstname: name[0] || undefined, lastname: name.slice(1).join(' ') || undefined, phone: lead.phone || undefined, lifecyclestage: 'lead' } }] } } }];"},"id":"crm-build","name":"Build HubSpot Contact Upsert","type":"n8n-nodes-base.code","typeVersion":2,"position":[-150,0]},
+    {"parameters":{"method":"POST","url":"https://api.hubapi.com/crm/v3/objects/contacts/batch/upsert","authentication":"genericCredentialType","genericAuthType":"httpHeaderAuth","sendBody":true,"contentType":"json","jsonBody":"={{ JSON.stringify($json.hubspot) }}","options":{"timeout":10000}},"id":"crm-upsert","name":"HubSpot Contact Upsert","type":"n8n-nodes-base.httpRequest","typeVersion":4.2,"position":[100,0],"credentials":{"httpHeaderAuth":{"name":"HubSpot Private App Token"}},"notes":"Create an n8n HTTP Header Auth credential named HubSpot Private App Token with Authorization set to Bearer <HubSpot private app token>."},
+    {"parameters":{"respondWith":"json","responseBody":"={{ JSON.stringify({ accepted: true, workflow: 'crm-synchronization', event_id: $('Build HubSpot Contact Upsert').item.json.event_id }) }}","options":{}},"id":"crm-respond","name":"Respond Accepted","type":"n8n-nodes-base.respondToWebhook","typeVersion":1.1,"position":[350,0]}
+  ],
+  "connections":{"VoxoraOS Webhook":{"main":[[{"node":"Validate VoxoraOS Event","type":"main","index":0}]]},"Validate VoxoraOS Event":{"main":[[{"node":"Build HubSpot Contact Upsert","type":"main","index":0}]]},"Build HubSpot Contact Upsert":{"main":[[{"node":"HubSpot Contact Upsert","type":"main","index":0}]]},"HubSpot Contact Upsert":{"main":[[{"node":"Respond Accepted","type":"main","index":0}]]}},
+  "active":false,
+  "settings":{"executionOrder":"v1"},
+  "versionId":"voxoraos-crm-mvp-1",
+  "meta":{"templateCredsSetupCompleted":false},
+  "tags":["voxoraos","automation","mvp","crm","hubspot"],
+  "pinData":{}
+}

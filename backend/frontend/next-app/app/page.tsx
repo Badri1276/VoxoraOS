@@ -2,6 +2,8 @@ import { AppShell } from "@/components/AppShell";
 import { ActivityPanel } from "@/components/ActivityPanel";
 import { FeatureGrid } from "@/components/FeatureGrid";
 import { OnboardingBanner } from "@/components/OnboardingBanner";
+import { EmployeeOverview } from "@/components/EmployeeOverview";
+import Link from "next/link";
 
 export default function HomePage() {
   return (
@@ -13,10 +15,10 @@ export default function HomePage() {
             <h1>Welcome to VoxoraOS <span className="wave">✦</span></h1>
             <p className="welcome-subtitle">Your voice team starts here. Set up an AI employee to help your business grow.</p>
           </div>
-          <button className="button button-primary" type="button" disabled title="Employee setup is not available yet">
+          <Link className="button button-primary" href="/employees/new">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             Create voice employee
-          </button>
+          </Link>
         </section>
 
         <OnboardingBanner />
@@ -27,6 +29,7 @@ export default function HomePage() {
         </section>
 
         <FeatureGrid />
+        <EmployeeOverview />
         <ActivityPanel />
 
         <footer className="page-footer">

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type IconName = "overview" | "voice" | "activity" | "knowledge" | "settings" | "help" | "menu" | "sun" | "moon" | "bell" | "more" | "chevron";
+export type IconName = "overview" | "voice" | "activity" | "knowledge" | "settings" | "help" | "menu" | "sun" | "moon" | "bell" | "more" | "chevron" | "leads" | "workflows";
 
 const glyphs: Record<IconName, ReactNode> = {
   overview: <><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></>,
@@ -15,6 +15,8 @@ const glyphs: Record<IconName, ReactNode> = {
   bell: <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>,
   more: <><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></>,
   chevron: <path d="m8 10 4 4 4-4"/>,
+  leads: <><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1M17 8h4m-2-2v4M18 15a5 5 0 0 1 3 4v1"/></>,
+  workflows: <><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="14" width="6" height="6" rx="1.5"/><path d="M9 7h3a3 3 0 0 1 3 3v4M12 12l3 3 3-3"/></>,
 };
 
 export function Icon({ name, className = "" }: { name: IconName; className?: string }) {

@@ -16,6 +16,17 @@ class EmployeeCreate(BaseModel):
     voice: str = Field(default="Nalini", min_length=1, max_length=80)
 
 
+class EmployeeUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    role: str | None = Field(default=None, min_length=1, max_length=100)
+    instructions: str | None = Field(default=None, min_length=1, max_length=5000)
+    language: str | None = Field(default=None, min_length=2, max_length=35)
+    code_mixing: StrictBool | None = None
+    voice: str | None = Field(default=None, min_length=1, max_length=80)
+
+
 class EmployeeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -26,9 +37,11 @@ class EmployeeRead(BaseModel):
     language: str
     code_mixing: bool
     voice: str
+    is_active: bool = True
     created_at: datetime
     updated_at: datetime
 
 
 class EmployeeListResponse(BaseModel):
     employees: list[EmployeeRead]
+

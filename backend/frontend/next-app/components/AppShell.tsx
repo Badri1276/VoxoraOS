@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { Topbar } from "@/components/Topbar";
+import { EmployeeProvider } from "@/components/EmployeeProvider";
 
 type Theme = "light" | "dark";
 
@@ -37,12 +38,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <div className="app-shell">
-      <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
-      <main className="main-panel" id="home">
-        <Topbar theme={theme} onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")} onOpenMenu={() => setMenuOpen(true)} />
-        {children}
-      </main>
-    </div>
+    <EmployeeProvider>
+      <div className="app-shell">
+        <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
+        <main className="main-panel" id="home">
+          <Topbar theme={theme} onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")} onOpenMenu={() => setMenuOpen(true)} />
+          {children}
+        </main>
+      </div>
+    </EmployeeProvider>
   );
 }
