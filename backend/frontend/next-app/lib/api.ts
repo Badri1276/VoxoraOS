@@ -6,6 +6,8 @@ export type Employee = {
   language: string;
   code_mixing: boolean;
   voice: string;
+  tts_model: "timbre-v2.5" | "timbre-v3.0";
+  stt_model: "prisma-v2.5" | "prisma-v3.0";
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -17,8 +19,11 @@ export type EmployeeListResponse = {
 
 export type EmployeeCreateInput = Pick<
   Employee,
-  "name" | "role" | "instructions" | "language" | "code_mixing" | "voice"
+  "name" | "role" | "instructions" | "language" | "code_mixing" | "voice" | "tts_model" | "stt_model"
 >;
+
+export type TtsOptions = { models: { id: Employee["tts_model"]; label: string; voices: { id: string; language: string }[] }[] };
+export async function getTtsOptions(): Promise<TtsOptions> { return apiRequest("/api/employees/tts-options"); }
 
 export type EmployeeUpdateInput = Partial<EmployeeCreateInput>;
 
@@ -144,7 +149,7 @@ export async function retryWorkflowEvent(id: number): Promise<void> {
 }
 
 const apiBaseUrl = (
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000"
+  "/api/backend"
 ).replace(/\/+$/, "");
 
 export async function getEmployees(signal?: AbortSignal): Promise<Employee[]> {

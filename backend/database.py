@@ -69,6 +69,10 @@ def _ensure_legacy_columns(connection) -> None:
     tables = set(inspector.get_table_names())
     if "employees" in tables:
         employee_columns = {column["name"] for column in inspector.get_columns("employees")}
+        if "tts_model" not in employee_columns:
+            connection.execute(text("ALTER TABLE employees ADD COLUMN tts_model VARCHAR(32) NOT NULL DEFAULT 'timbre-v2.5'"))
+        if "stt_model" not in employee_columns:
+            connection.execute(text("ALTER TABLE employees ADD COLUMN stt_model VARCHAR(32) NOT NULL DEFAULT 'prisma-v2.5'"))
         if "is_active" not in employee_columns:
             declaration = "BOOLEAN NOT NULL DEFAULT 1" if is_sqlite else "BOOLEAN NOT NULL DEFAULT TRUE"
             connection.execute(text(f"ALTER TABLE employees ADD COLUMN is_active {declaration}"))
@@ -79,7 +83,9 @@ def _ensure_legacy_columns(connection) -> None:
             connection.execute(text(f"ALTER TABLE {table_name} ADD COLUMN tenant_id VARCHAR(80) NOT NULL DEFAULT 'default'"))
     if "call_recovery_policies" in tables:
         policy_columns = {column["name"] for column in inspect(connection).get_columns("call_recovery_policies")}
+        lead_outbound_default = "BOOLEAN NOT NULL DEFAULT 0" if is_sqlite else "BOOLEAN NOT NULL DEFAULT FALSE"
         for name, declaration in {
+            "lead_outbound_enabled": lead_outbound_default,
             "sms_sender_number": "VARCHAR(30)",
             "business_name": "VARCHAR(120)",
             "alert_email": "VARCHAR(254)",

@@ -55,10 +55,12 @@ class CallFinishRequest(BaseModel):
 class RecoveryPolicyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = False
+    # Optional on updates so recovery-policy edits do not silently change lead-call consent.
+    lead_outbound_enabled: bool | None = None
     timezone: str = Field(min_length=1, max_length=80)
     weekdays: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4], max_length=7)
     start_local: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-    end_local: str = Field(default="17:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_local: str = Field(default="17:00", pattern=r"^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$")
     sip_trunk_id: str | None = Field(default=None, max_length=180)
     outbound_caller_id: str | None = Field(default=None, max_length=30)
     sms_sender_number: str | None = Field(default=None, max_length=30)
@@ -84,7 +86,7 @@ def update_recovery_policy(request: RecoveryPolicyRequest, tenant_id: str = Depe
         raise HTTPException(status_code=422, detail="timezone must be a valid IANA timezone.") from None
     if len(set(request.weekdays)) != len(request.weekdays) or any(day not in range(7) for day in request.weekdays):
         raise HTTPException(status_code=422, detail="weekdays must contain unique values from 0 (Monday) through 6 (Sunday).")
-    if request.start_local >= request.end_local:
+    if request.end_local != "24:00" and request.start_local >= request.end_local:
         raise HTTPException(status_code=422, detail="start_local must be earlier than end_local.")
     if request.outbound_caller_id and not E164.fullmatch(request.outbound_caller_id):
         raise HTTPException(status_code=422, detail="outbound_caller_id must be an authorized E.164 number.")
@@ -101,6 +103,8 @@ def update_recovery_policy(request: RecoveryPolicyRequest, tenant_id: str = Depe
         policy = CallRecoveryPolicy(tenant_id=tenant_id, timezone=request.timezone)
         db.add(policy)
     policy.enabled = request.enabled
+    if request.lead_outbound_enabled is not None:
+        policy.lead_outbound_enabled = request.lead_outbound_enabled
     policy.timezone = request.timezone
     policy.weekdays = ",".join(str(day) for day in sorted(request.weekdays))
     policy.start_local = request.start_local
@@ -112,7 +116,8 @@ def update_recovery_policy(request: RecoveryPolicyRequest, tenant_id: str = Depe
     policy.alert_email = request.alert_email.strip() if request.alert_email else None
     policy.booking_url = request.booking_url
     db.commit()
-    return {"tenant_id": tenant_id, "enabled": policy.enabled, "timezone": policy.timezone,
+    return {"tenant_id": tenant_id, "enabled": policy.enabled,
+            "lead_outbound_enabled": policy.lead_outbound_enabled, "timezone": policy.timezone,
             "weekdays": request.weekdays, "start_local": policy.start_local,
             "end_local": policy.end_local, "sip_configured": bool(policy.sip_trunk_id and policy.outbound_caller_id),
             "sms_sender_configured": bool(policy.sms_sender_number), "alert_email_configured": bool(policy.alert_email)}

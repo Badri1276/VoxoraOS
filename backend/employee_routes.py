@@ -15,9 +15,35 @@ from database import get_db
 from models import Employee
 from schemas import EmployeeCreate, EmployeeUpdate,EmployeeListResponse, EmployeeRead
 from tenant_security import tenant_id_for_request
+from tts_catalog import TTS_VOICES, is_valid_tts_selection, tts_voice_options
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
 logger = logging.getLogger(__name__)
+
+
+def validate_tts_selection(model: str, voice: str) -> None:
+    if not is_valid_tts_selection(model, voice):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Voice '{voice}' is not supported by model '{model}'. Choose a voice listed for that model.",
+        )
+
+
+def validate_stt_model(model: str) -> None:
+    if model not in {"prisma-v2.5", "prisma-v3.0"}:
+        raise HTTPException(status_code=422, detail=f"Unsupported Gnani STT model '{model}'. Choose prisma-v2.5 or prisma-v3.0.")
+
+
+def model_for_voice(voice: str) -> str:
+    for model, groups in TTS_VOICES.items():
+        if any(voice in voices for voices in groups.values()):
+            return model
+    raise HTTPException(status_code=422, detail="Voice is not available for a supported TTS model.")
+
+
+@router.get("/tts-options")
+def get_tts_options(tenant_id: str = Depends(tenant_id_for_request)):
+    return tts_voice_options()
 
 
 class EmployeeDraftRequest(BaseModel):
@@ -43,6 +69,7 @@ class EmployeeDraftResponse(BaseModel):
 async def draft_employee(
     draft_request: EmployeeDraftRequest,
     request: Request,
+    tenant_id: str = Depends(tenant_id_for_request),
 ):
     api_key = os.getenv("SARVAM_API_KEY")
     if not api_key:
@@ -106,7 +133,11 @@ async def draft_employee(
     "", response_model=EmployeeRead, status_code=status.HTTP_201_CREATED
 )
 def create_employee(employee_data: EmployeeCreate, tenant_id: str = Depends(tenant_id_for_request), db: Session = Depends(get_db)):
-    employee = Employee(tenant_id=tenant_id, **employee_data.model_dump())
+    data = employee_data.model_dump()
+    data["tts_model"] = data["tts_model"] or model_for_voice(data["voice"])
+    validate_tts_selection(data["tts_model"], data["voice"])
+    validate_stt_model(data["stt_model"])
+    employee = Employee(tenant_id=tenant_id, **data)
     try:
         db.add(employee)
         db.commit()
@@ -166,6 +197,9 @@ def update_employee(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No fields provided for update.",
         )
+
+    validate_tts_selection(update_data.get("tts_model", employee.tts_model), update_data.get("voice", employee.voice))
+    validate_stt_model(update_data.get("stt_model", employee.stt_model))
 
     for field, value in update_data.items():
         setattr(employee, field, value)

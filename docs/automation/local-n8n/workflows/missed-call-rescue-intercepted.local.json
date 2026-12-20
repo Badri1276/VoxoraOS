@@ -1,0 +1,670 @@
+{
+  "name": "LOCAL TEST - Missed Call Rescue (Intercepted)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voxoraos/missed-call-rescue-local",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true,
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "1a1688c5-40ce-4a3c-b366-ac123e343f90",
+      "name": "Receive Call Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "16b58207-f9b8-44b1-b36c-86126e72d27a",
+      "notes": "Local-only webhook. No production workflow is changed or activated."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first();\nconst headers = item.json.headers || {};\nconst supplied = headers['x-voxora-signature'] || headers['X-Voxora-Signature'];\nconst signatureFormatValid = typeof supplied === 'string' && /^sha256=[0-9a-f]{64}$/.test(supplied);\nconst envelope = item.json.body;\nconst data = envelope && envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data) ? envelope.data : {};\nconst nonempty = (v) => typeof v === 'string' && v.trim().length > 0;\nconst object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);\nconst envelopeValid = object(envelope) && envelope.schema_version === '1.0' && nonempty(envelope.event_id) && nonempty(envelope.event_key) && nonempty(envelope.tenant_id) && nonempty(envelope.event_type) && nonempty(envelope.source) && nonempty(envelope.occurred_at) && !Number.isNaN(Date.parse(envelope.occurred_at)) && object(envelope.data);\nconst supported = envelopeValid && envelope.event_type === 'call.missed';\nconst phone = typeof data.phone === 'string' ? data.phone.trim() : '';\nconst identifiersValid = nonempty(data.call_id) && Number.isInteger(data.employee_id) && data.employee_id > 0 && data.tenant_id === envelope.tenant_id && data.status === 'missed' && /^\\+[1-9]\\d{7,14}$/.test(phone);\nconst is_valid_missed = supported && identifiersValid;\nconst rejection_status = !envelopeValid ? 400 : !supported || !identifiersValid ? 422 : null;\nconst rejection_message = !envelopeValid ? 'Malformed canonical event envelope' : !supported ? 'Unsupported event type' : !identifiersValid ? 'Missing or mismatched missed-call identifiers' : null;\nreturn [{ json: { signatureFormatValid, signature: supplied, is_valid_missed, rejection_status, rejection_message, event_id: envelope?.event_id || '', event_key: envelope?.event_key || '', tenant_id: envelope?.tenant_id || '', event_type: envelope?.event_type || '', caller_number: phone, caller_name: data.customer_name || 'Unknown Caller', business_number: '', call_status: data.status || 'unknown', source: envelope?.source || 'unknown', timestamp: envelope?.occurred_at || '', sms_consent: data.sms_consent === true, callback_consent: data.callback_consent === true, do_not_call: data.do_not_call === true, recovery_enabled: data.recovery_enabled === true, business_hours: data.business_hours || null, business_name: data.business_name || '', sms_sender_number: data.sms_sender_number || '', alert_email: data.alert_email || '', booking_url: data.booking_url || '' }, binary: item.binary }];"
+      },
+      "id": "2b665a80-5999-409b-8933-a2b371313334",
+      "name": "Normalize Call Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "dataPropertyName": "hmacDigest",
+        "binaryData": true
+      },
+      "id": "ad2a7825-cb61-430c-a9fa-e7467e10d059",
+      "name": "Verify Backend Signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "notes": "Assign the dedicated local-only Crypto credential before testing."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first();\nconst supplied = item.json.signature, calculated = item.json.hmacDigest;\nconst expected = typeof calculated === 'string' ? 'sha256=' + calculated : '';\nlet signatureValid = item.json.signatureFormatValid === true && supplied.length === expected.length;\nif (signatureValid) { let diff = 0; for (let i = 0; i < supplied.length; i++) diff |= supplied.charCodeAt(i) ^ expected.charCodeAt(i); signatureValid = diff === 0; }\nconst is_valid_missed = signatureValid && item.json.is_valid_missed === true;\nconst rejection_status = !signatureValid ? 401 : item.json.rejection_status;\nconst rejection_message = !signatureValid ? 'Invalid or missing signature' : item.json.rejection_message;\nreturn [{ json: { ...item.json, is_valid_missed, rejection_status, rejection_message }, binary: item.binary }];"
+      },
+      "id": "d65314fc-7f4b-4d99-a270-242d30b647d0",
+      "name": "Compare Backend HMAC",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.is_valid_missed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9278eef0-633e-49c2-a7c9-deb5e0d84df6",
+      "name": "Is This a Valid Missed Call?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first();\nconst tenantId = item.json.tenant_id, eventKey = item.json.event_key;\nif (typeof tenantId !== 'string' || !tenantId.trim() || typeof eventKey !== 'string' || !eventKey.trim()) throw new Error('Canonical tenant_id and event_key are required for idempotency.');\nconst idempotency_claim_body = JSON.stringify({ tenant_id: tenantId, event_key: eventKey, event_type: 'call.missed' });\nreturn [{ json: { ...item.json, idempotency_claim_body }, pairedItem: { item: 0 } }];"
+      },
+      "id": "6b76ab46-2c65-455e-ac78-63de74b39497",
+      "name": "Prepare Backend Idempotency Claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "dataPropertyName": "idempotency_claim_signature",
+        "value": "={{ $json.idempotency_claim_body }}"
+      },
+      "id": "3c5cd8cb-0c70-4bd8-8be1-3a2da45fd4a7",
+      "name": "Calculate Backend Idempotency HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -80
+      ],
+      "notes": "Assign the dedicated local-only Crypto credential before testing."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8001/api/workflows/inbound/missed-call-idempotency/claim",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Voxora-Signature",
+              "value": "={{ 'sha256=' + $json.idempotency_claim_signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.idempotency_claim_body }}",
+        "options": {
+          "response": {
+            "responseFormat": "json"
+          }
+        }
+      },
+      "id": "23e9d58d-76cf-40b4-a714-82b439fd9e0f",
+      "name": "Claim Idempotency in Local Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        -80
+      ],
+      "notes": "Local-only development idempotency endpoint on loopback port 8001."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const result = $input.first().json;\nconst original = $('Prepare Backend Idempotency Claim').item.json;\nif (typeof result.claimed !== 'boolean') throw new Error('Backend idempotency claim response is invalid.');\nreturn [{ json: { ...original, is_duplicate: result.claimed !== true }, pairedItem: { item: 0 } }];"
+      },
+      "id": "30a94627-9a04-42ac-a83b-f28f85d828ef",
+      "name": "Attach Idempotency Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "new",
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a114070a-92e5-40e6-beff-2039e5bb00b8",
+      "name": "Is This a New Call Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2160,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first().json;\nconst policy = item.business_hours;\nlet is_after_hours = true;\ntry {\n  if (policy && typeof policy.timezone === 'string' && Array.isArray(policy.weekdays) && policy.weekdays.length && typeof policy.start_local === 'string' && typeof policy.end_local === 'string') {\n    const [sh, sm] = policy.start_local.split(':').map(Number), [eh, em] = policy.end_local.split(':').map(Number);\n    if ([sh, sm, eh, em].every(Number.isInteger) && sh >= 0 && sh < 24 && eh >= 0 && eh < 24 && sm >= 0 && sm < 60 && em >= 0 && em < 60) {\n      const parts = new Intl.DateTimeFormat('en-US', { timeZone: policy.timezone, hour12: false, weekday: 'short', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date());\n      const f = Object.fromEntries(parts.map(p => [p.type, p.value]));\n      const day = { Sun: 6, Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5 }[f.weekday];\n      const now = Number(f.hour) * 60 + Number(f.minute), start = sh * 60 + sm, end = eh * 60 + em;\n      is_after_hours = !policy.weekdays.includes(day) || now < start || now >= end;\n    }\n  }\n} catch (_) { is_after_hours = true; }\nreturn [{ json: { ...item, is_after_hours } }];"
+      },
+      "id": "9c52dd31-596d-4023-8e4d-283de6b1f100",
+      "name": "Check Business Hours",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first().json;\nconst caller = typeof item.caller_number === 'string' ? item.caller_number.trim() : '';\nconst sender = typeof item.sms_sender_number === 'string' ? item.sms_sender_number.trim() : '';\nconst owner = typeof item.alert_email === 'string' ? item.alert_email.trim() : '';\nconst e164 = /^\\+[1-9]\\d{7,14}$/;\nconst sms_configuration_valid = e164.test(caller) && e164.test(sender);\nconst owner_alert_email_valid = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(owner);\nconst name = item.business_name || 'our team';\nconst booking = item.booking_url ? ' You can book here: ' + item.booking_url : '';\nconst first = (item.caller_name || '').trim().split(/\\s+/)[0];\nconst greeting = first && !['Unknown', 'Anonymous', 'Unavailable'].includes(first) ? 'Hi ' + first : 'Hi';\nconst sms_text = sms_configuration_valid ? (item.is_after_hours ? greeting + ', this is ' + name + '. Sorry we missed your call — we are currently closed.' + booking + ' Reply STOP to opt out.' : greeting + ', this is ' + name + '. Sorry we missed your call.' + booking + ' Reply here and we will get back to you. Reply STOP to opt out.') : null;\nreturn [{ json: { ...item, business_sms_number: sms_configuration_valid ? sender : '', business_alert_email: owner_alert_email_valid ? owner : '', sms_configuration_valid, owner_alert_email_valid, sms_text } }];"
+      },
+      "id": "9472b25e-e738-4c72-a490-71ba22a210ac",
+      "name": "Build Missed-Call Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "recovery_enabled",
+              "leftValue": "={{ $json.recovery_enabled }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            },
+            {
+              "id": "sms_consent",
+              "leftValue": "={{ $json.sms_consent }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            },
+            {
+              "id": "not_dnc",
+              "leftValue": "={{ $json.do_not_call }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false"
+              }
+            },
+            {
+              "id": "within_hours",
+              "leftValue": "={{ $json.is_after_hours }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "false"
+              }
+            },
+            {
+              "id": "sms_config",
+              "leftValue": "={{ $json.sms_configuration_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a9866570-4259-40f7-9334-347c4acc7dc3",
+      "name": "SMS Consent and Hours Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2880,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.all().map(item => ({ json: { ...item.json, sid: '', sms_delivery_intercepted: true, sms_delivery_status: 'intercepted_no_delivery' }, binary: item.binary }));"
+      },
+      "id": "8b38071d-353f-4d6c-9d35-55bafc5c9de1",
+      "name": "Mock SMS Interception (No Provider Call)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        -240
+      ],
+      "notes": "Always intercepts. No Twilio node or credential exists in this workflow."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "email_valid",
+              "leftValue": "={{ $('Build Missed-Call Text').item.json.owner_alert_email_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d724d9bf-39a6-4b4b-b7ed-6a5bed1edd58",
+      "name": "Owner Alert Email Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3360,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.all().map(item => ({ json: { ...item.json, owner_email_intercepted: true, owner_email_delivery_status: 'intercepted_no_delivery' }, binary: item.binary }));"
+      },
+      "id": "5f43399b-3388-4fca-828f-ca7a1a50ae42",
+      "name": "Mock Owner Email Interception",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        -160
+      ],
+      "notes": "Always intercepts. No Gmail/SMTP node or credential exists in this workflow."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": {
+          "accepted": true,
+          "test_mode": true
+        },
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "c3d41a65-ede6-4e4c-b463-0d5a98aa4330",
+      "name": "Respond Event Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3840,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": {
+          "accepted": true,
+          "duplicate": true
+        },
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "c7b9c187-90a7-4ac8-95c9-1f5b728edd42",
+      "name": "Respond Duplicate Suppressed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2400,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { accepted: false, error: $json.rejection_message } }}",
+        "options": {
+          "responseCode": "={{ $json.rejection_status }}"
+        }
+      },
+      "id": "e7bcfa7e-a030-4be0-be7b-3f019a75b42c",
+      "name": "Reject Invalid Event",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1200,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": {
+          "accepted": true,
+          "owner_notification": "skipped_missing_email"
+        },
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "4604b874-6ad8-41bf-9ba4-a159eb298ccc",
+      "name": "Skip Missing Owner Email",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3600,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Receive Call Event": {
+      "main": [
+        [
+          {
+            "node": "Normalize Call Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Call Event": {
+      "main": [
+        [
+          {
+            "node": "Verify Backend Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Backend Signature": {
+      "main": [
+        [
+          {
+            "node": "Compare Backend HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare Backend HMAC": {
+      "main": [
+        [
+          {
+            "node": "Is This a Valid Missed Call?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is This a Valid Missed Call?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Backend Idempotency Claim",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Invalid Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Backend Idempotency Claim": {
+      "main": [
+        [
+          {
+            "node": "Calculate Backend Idempotency HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Backend Idempotency HMAC": {
+      "main": [
+        [
+          {
+            "node": "Claim Idempotency in Local Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Idempotency in Local Backend": {
+      "main": [
+        [
+          {
+            "node": "Attach Idempotency Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Idempotency Result": {
+      "main": [
+        [
+          {
+            "node": "Is This a New Call Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is This a New Call Event?": {
+      "main": [
+        [
+          {
+            "node": "Check Business Hours",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Duplicate Suppressed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Business Hours": {
+      "main": [
+        [
+          {
+            "node": "Build Missed-Call Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Missed-Call Text": {
+      "main": [
+        [
+          {
+            "node": "SMS Consent and Hours Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS Consent and Hours Allowed?": {
+      "main": [
+        [
+          {
+            "node": "Mock SMS Interception (No Provider Call)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Owner Alert Email Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock SMS Interception (No Provider Call)": {
+      "main": [
+        [
+          {
+            "node": "Owner Alert Email Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner Alert Email Configured?": {
+      "main": [
+        [
+          {
+            "node": "Mock Owner Email Interception",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Missing Owner Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock Owner Email Interception": {
+      "main": [
+        [
+          {
+            "node": "Respond Event Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "29dfb3c9-804e-4b92-8279-115c5eac7059",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -85,7 +86,7 @@ class EmployeeAwareConversationTests(unittest.TestCase):
                 language="hi-IN",
                 code_mixing=True,
                 # Test-only sentinel proves pass-through; all provider calls are mocked.
-                voice="saved-voice-fixture",
+                voice="Nalini",
             )
             session.add(self.employee)
             session.commit()
@@ -140,6 +141,8 @@ class EmployeeAwareConversationTests(unittest.TestCase):
         )
 
         self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json()["tts_model"], "timbre-v2.5")
+        self.assertEqual(created.json()["stt_model"], "prisma-v3.0")
         employee_id = created.json()["id"]
         listed = self.client.get("/api/employees")
         self.assertEqual(listed.status_code, 200)
@@ -151,6 +154,68 @@ class EmployeeAwareConversationTests(unittest.TestCase):
         )
         self.assertEqual(updated.status_code, 200)
         self.assertEqual(updated.json()["role"], "Sales")
+
+    def test_tts_model_catalog_switch_and_employee_persistence(self):
+        options = self.client.get("/api/employees/tts-options")
+        self.assertEqual(options.status_code, 200)
+        models = {model["id"]: model for model in options.json()["models"]}
+        self.assertEqual(len(models["timbre-v2.5"]["voices"]), 42)
+        self.assertEqual(len(models["timbre-v3.0"]["voices"]), 34)
+        self.assertNotIn("Shivani", {voice["id"] for voice in models["timbre-v2.5"]["voices"]})
+
+        created = self.client.post("/api/employees", json={
+            "name": "TTS selection test", "role": "Support",
+            "instructions": "Answer clearly.", "language": "en-IN",
+            "voice": "Shivani", "tts_model": "timbre-v3.0",
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual((created.json()["tts_model"], created.json()["voice"]), ("timbre-v3.0", "Shivani"))
+        self.assertEqual(created.json()["stt_model"], "prisma-v3.0")
+        employee_id = created.json()["id"]
+        updated = self.client.patch(f"/api/employees/{employee_id}", json={
+            "tts_model": "timbre-v2.5", "voice": "Nalini",
+        })
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual((updated.json()["tts_model"], updated.json()["voice"]), ("timbre-v2.5", "Nalini"))
+
+        stt_updated = self.client.patch(f"/api/employees/{employee_id}", json={"stt_model": "prisma-v2.5"})
+        self.assertEqual(stt_updated.status_code, 200, stt_updated.text)
+        self.assertEqual(stt_updated.json()["stt_model"], "prisma-v2.5")
+        invalid_stt = self.client.patch(f"/api/employees/{employee_id}", json={"stt_model": "prisma-v4.0"})
+        self.assertEqual(invalid_stt.status_code, 422)
+
+    def test_tts_model_voice_mismatch_is_rejected_without_rewriting_saved_config(self):
+        payload = {
+            "name": "TTS mismatch test", "role": "Support",
+            "instructions": "Answer clearly.", "language": "en-IN",
+            "voice": "Sneha", "tts_model": "timbre-v2.5",
+        }
+        rejected = self.client.post("/api/employees", json=payload)
+        self.assertEqual(rejected.status_code, 422)
+        self.assertIn("Sneha", rejected.json()["detail"])
+        self.assertIn("timbre-v2.5", rejected.json()["detail"])
+
+        created = self.client.post("/api/employees", json={**payload, "tts_model": "timbre-v3.0"})
+        self.assertEqual(created.status_code, 201, created.text)
+        employee_id = created.json()["id"]
+        bad_update = self.client.patch(f"/api/employees/{employee_id}", json={"tts_model": "timbre-v2.5"})
+        self.assertEqual(bad_update.status_code, 422)
+        self.assertEqual((created.json()["tts_model"], created.json()["voice"]), ("timbre-v3.0", "Sneha"))
+
+    def test_voice_conversation_rejects_legacy_model_voice_mismatch_before_provider_call(self):
+        with self.Session() as session:
+            employee = session.get(Employee, self.employee_id)
+            employee.tts_model = "timbre-v2.5"
+            employee.voice = "Sneha"
+            session.commit()
+        response = self.client.post(
+            "/api/voice/conversation",
+            data={"conversation_id": "invalid-tts-pair", "employee_id": str(self.employee_id)},
+            files={"audio": ("sample.wav", b"mock audio", "audio/wav")},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("Sneha", response.json()["detail"])
+        self.assertIn("timbre-v2.5", response.json()["detail"])
 
     def test_prompt_first_employee_draft_uses_async_sarvam_without_saving(self):
         expected = {
@@ -166,7 +231,7 @@ class EmployeeAwareConversationTests(unittest.TestCase):
         )
         with (
             patch.object(employee_routes, "AsyncSarvamAI", return_value=sarvam_client) as client_factory,
-            patch.object(employee_routes.os, "getenv", return_value="mock-sarvam-key"),
+            patch.dict(os.environ, {"SARVAM_API_KEY": "mock-sarvam-key"}),
         ):
             response = self.client.post(
                 "/api/employees/draft",
@@ -287,11 +352,16 @@ class EmployeeAwareConversationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("provider secret detail", response.text)
         self.assertEqual(
-            len(main.conversation_store["safe-provider-error"]),
+            len(main.conversation_store[("default", "safe-provider-error")]),
             1,
         )
 
     def test_voice_conversation_uses_saved_settings_and_history(self):
+        with self.Session() as session:
+            employee = session.get(Employee, self.employee_id)
+            employee.tts_model = "timbre-v3.0"
+            employee.voice = "Sneha"
+            session.commit()
         gnani = MockGnaniClient(["First question", "Second question"])
         sarvam_patch = patch.object(main, "SarvamAI")
         sarvam = sarvam_patch.start()
@@ -336,10 +406,12 @@ class EmployeeAwareConversationTests(unittest.TestCase):
         tts_payloads = [kwargs["json"] for url, kwargs in gnani.calls if url.endswith("/tts/inference")]
         self.assertEqual(len(tts_payloads), 2)
         self.assertTrue(
-            all(payload["voice"] == "saved-voice-fixture" for payload in tts_payloads)
+            all(payload["voice"] == "Sneha" for payload in tts_payloads)
         )
+        self.assertTrue(all(payload["model"] == "timbre-v3.0" for payload in tts_payloads))
         self.assertTrue(all(payload["language"] == "hi-IN" for payload in tts_payloads))
         stt_payloads = [kwargs["data"] for url, kwargs in gnani.calls if url.endswith("/stt/v3")]
+        self.assertTrue(all(payload["model"] == "prisma-v3.0" for payload in stt_payloads))
         self.assertTrue(all(payload["language_code"] == "indic-auto" for payload in stt_payloads))
 
     def test_legacy_agent_prompt_and_endpoint_registration_are_preserved(self):
@@ -371,7 +443,7 @@ class EmployeeAwareConversationTests(unittest.TestCase):
         self.assertEqual(legacy_voice.status_code, 200)
         self.assertEqual(
             sarvam.return_value.chat.completions.call_args.kwargs["messages"][0]["content"],
-            main.conversation_store["legacy-voice"][0]["content"],
+            main.conversation_store[("default", "legacy-voice")][0]["content"],
         )
         tts_payload = next(
             kwargs["json"]

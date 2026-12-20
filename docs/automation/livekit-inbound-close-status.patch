@@ -1,0 +1,24 @@
+--- a/agent.py
++++ b/agent.py
+@@ -11,7 +11,7 @@
+ 
+ from dotenv import load_dotenv
+ from livekit import agents, rtc
+-from livekit.agents import Agent, AgentServer, AgentSession
++from livekit.agents import Agent, AgentServer, AgentSession, CloseReason
+ from livekit.plugins import gnani, sarvam
+ 
+ from speech_text import (
+@@ -329,6 +329,12 @@
+     )
+     ctx.add_shutdown_callback(session.aclose)
+ 
++    if inbound_call is not None:
++        @session.on("close")
++        def on_session_close(event):
++            if event.reason in {CloseReason.ERROR, CloseReason.JOB_SHUTDOWN}:
++                inbound_call["status"] = "failed"
++
+     @session.on("user_input_transcribed")
+     def on_user_input_transcribed(event):
+         logger.info(

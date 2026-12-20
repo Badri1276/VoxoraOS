@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VoxoraOS — Workspace",
-  description: "Your AI voice employee workspace.",
+  title: { default: "VoxoraOS — AI Sales Calls", template: "%s | VoxoraOS" },
+  description: "Follow up with business enquiries through consented AI voice calls. Meet the outbound AI sales team built for your next conversation.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

@@ -20,6 +20,7 @@ from document_extraction import (
 )
 from knowledge_service import MAX_SOURCE_CHARACTERS, chunk_text
 from models import Employee, KnowledgeChunk, KnowledgeSource, utc_now
+from tenant_security import tenant_id_for_request
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 logger = logging.getLogger(__name__)
@@ -53,16 +54,19 @@ class KnowledgeSourceUpdate(BaseModel):
     employee_ids: list[int] | None = Field(default=None, min_length=1, max_length=100)
 
 
-def _employees_for_ids(db: Session, employee_ids: list[int]) -> list[Employee]:
+def _employees_for_ids(db: Session, employee_ids: list[int], tenant_id: str) -> list[Employee]:
     if len(set(employee_ids)) != len(employee_ids) or any(value <= 0 for value in employee_ids):
         raise HTTPException(status_code=422, detail="Choose valid employees without duplicates.")
-    employees = list(db.scalars(select(Employee).where(Employee.id.in_(employee_ids), Employee.is_active.is_(True))).all())
+    employees = list(db.scalars(select(Employee).where(
+        Employee.id.in_(employee_ids), Employee.is_active.is_(True), Employee.tenant_id == tenant_id
+    )).all())
     if len(employees) != len(employee_ids):
         raise HTTPException(status_code=422, detail="One or more selected employees do not exist.")
     return employees
 
 
-def _summary(source: KnowledgeSource, *, include_content: bool = False) -> dict:
+def _summary(source: KnowledgeSource, tenant_id: str, *, include_content: bool = False) -> dict:
+    tenant_employees = [employee for employee in source.employees if employee.tenant_id == tenant_id]
     result = {
         "id": source.id,
         "title": source.title,
@@ -71,8 +75,8 @@ def _summary(source: KnowledgeSource, *, include_content: bool = False) -> dict:
         "question": source.question,
         "content_preview": source.content[:280],
         "character_count": len(source.content),
-        "employee_ids": [employee.id for employee in source.employees],
-        "employee_names": [employee.name for employee in source.employees],
+        "employee_ids": [employee.id for employee in tenant_employees],
+        "employee_names": [employee.name for employee in tenant_employees],
         "created_at": source.created_at,
         "updated_at": source.updated_at,
     }
@@ -127,37 +131,52 @@ def _commit_or_raise(db: Session, message: str) -> None:
 def list_knowledge_sources(
     employee_id: int | None = None,
     source_type: Literal["manual", "faq", "document"] | None = None,
+    tenant_id: str = Depends(tenant_id_for_request),
     db: Session = Depends(get_db),
 ):
-    statement = select(KnowledgeSource).options(selectinload(KnowledgeSource.employees))
+    statement = select(KnowledgeSource).options(selectinload(KnowledgeSource.employees)).where(
+        KnowledgeSource.employees.any(Employee.tenant_id == tenant_id),
+        ~KnowledgeSource.employees.any(Employee.tenant_id != tenant_id),
+    )
     if employee_id is not None:
         statement = statement.where(
-            KnowledgeSource.employees.any(Employee.id == employee_id)
+            KnowledgeSource.employees.any(
+                (Employee.id == employee_id) & (Employee.tenant_id == tenant_id)
+            )
         )
     if source_type is not None:
         statement = statement.where(KnowledgeSource.source_type == source_type)
     sources = db.scalars(statement.order_by(KnowledgeSource.updated_at.desc())).all()
-    return {"sources": [_summary(source) for source in sources]}
+    return {"sources": [_summary(source, tenant_id) for source in sources]}
 
 
 @router.get("/{source_id}")
-def get_knowledge_source(source_id: int, db: Session = Depends(get_db)):
+def get_knowledge_source(
+    source_id: int,
+    tenant_id: str = Depends(tenant_id_for_request),
+    db: Session = Depends(get_db),
+):
     source = db.scalar(
         select(KnowledgeSource)
         .options(selectinload(KnowledgeSource.employees))
-        .where(KnowledgeSource.id == source_id)
+        .where(
+            KnowledgeSource.id == source_id,
+            KnowledgeSource.employees.any(Employee.tenant_id == tenant_id),
+            ~KnowledgeSource.employees.any(Employee.tenant_id != tenant_id),
+        )
     )
     if source is None:
         raise HTTPException(status_code=404, detail="Knowledge source not found.")
-    return _summary(source, include_content=True)
+    return _summary(source, tenant_id, include_content=True)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_knowledge_source(
     source_data: KnowledgeSourceWrite,
+    tenant_id: str = Depends(tenant_id_for_request),
     db: Session = Depends(get_db),
 ):
-    employees = _employees_for_ids(db, source_data.employee_ids)
+    employees = _employees_for_ids(db, source_data.employee_ids, tenant_id)
     chunks = chunk_text(source_data.content)
     _ensure_employee_capacity(db, employees, len(chunks))
     source = KnowledgeSource(
@@ -174,7 +193,7 @@ def create_knowledge_source(
     db.add(source)
     _commit_or_raise(db, "Unable to save knowledge source.")
     db.refresh(source)
-    return _summary(source, include_content=True)
+    return _summary(source, tenant_id, include_content=True)
 
 
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
@@ -182,6 +201,7 @@ async def upload_knowledge_document(
     file: UploadFile = File(...),
     employee_ids: str = Form(...),
     title: str | None = Form(default=None),
+    tenant_id: str = Depends(tenant_id_for_request),
     db: Session = Depends(get_db),
 ):
     filename = Path(file.filename or "").name
@@ -206,7 +226,7 @@ async def upload_knowledge_document(
     if not content or not chunks:
         raise HTTPException(status_code=422, detail="No readable text was found in the document.")
 
-    employees = _employees_for_ids(db, ids)
+    employees = _employees_for_ids(db, ids, tenant_id)
     _ensure_employee_capacity(db, employees, len(chunks))
     source = KnowledgeSource(
         title=(title or "").strip()[:160] or Path(filename).stem[:160],
@@ -226,19 +246,24 @@ async def upload_knowledge_document(
         "knowledge_document_saved bytes=%d characters=%d chunks=%d",
         len(data), len(content), len(chunks),
     )
-    return _summary(source, include_content=True)
+    return _summary(source, tenant_id, include_content=True)
 
 
 @router.patch("/{source_id}")
 def update_knowledge_source(
     source_id: int,
     changes: KnowledgeSourceUpdate,
+    tenant_id: str = Depends(tenant_id_for_request),
     db: Session = Depends(get_db),
 ):
     source = db.scalar(
         select(KnowledgeSource)
         .options(selectinload(KnowledgeSource.employees))
-        .where(KnowledgeSource.id == source_id)
+        .where(
+            KnowledgeSource.id == source_id,
+            KnowledgeSource.employees.any(Employee.tenant_id == tenant_id),
+            ~KnowledgeSource.employees.any(Employee.tenant_id != tenant_id),
+        )
     )
     if source is None:
         raise HTTPException(status_code=404, detail="Knowledge source not found.")
@@ -252,7 +277,7 @@ def update_knowledge_source(
 
     new_employees = None
     if "employee_ids" in values:
-        new_employees = _employees_for_ids(db, values.pop("employee_ids"))
+        new_employees = _employees_for_ids(db, values.pop("employee_ids"), tenant_id)
     content_changed = "content" in values and values["content"] != source.content
     for field, value in values.items():
         setattr(source, field, value)
@@ -271,15 +296,23 @@ def update_knowledge_source(
     source.updated_at = utc_now()
     _commit_or_raise(db, "Unable to update knowledge source.")
     db.refresh(source)
-    return _summary(source, include_content=True)
+    return _summary(source, tenant_id, include_content=True)
 
 
 @router.delete("/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_knowledge_source(source_id: int, db: Session = Depends(get_db)):
+def delete_knowledge_source(
+    source_id: int,
+    tenant_id: str = Depends(tenant_id_for_request),
+    db: Session = Depends(get_db),
+):
     source = db.scalar(
         select(KnowledgeSource)
         .options(selectinload(KnowledgeSource.employees))
-        .where(KnowledgeSource.id == source_id)
+        .where(
+            KnowledgeSource.id == source_id,
+            KnowledgeSource.employees.any(Employee.tenant_id == tenant_id),
+            ~KnowledgeSource.employees.any(Employee.tenant_id != tenant_id),
+        )
     )
     if source is None:
         raise HTTPException(status_code=404, detail="Knowledge source not found.")

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -20,6 +20,7 @@ from tenant_security import tenant_id_for_request
 router = APIRouter(prefix="/api/leads", tags=["leads"])
 LeadStatus = Literal["new", "qualified", "contacted", "converted", "lost"]
 LeadPriority = Literal["low", "normal", "high"]
+_FORM_IDENTITY_FIELDS = ("customer_name", "phone", "email", "requirements")
 
 
 class LeadCreate(BaseModel):
@@ -40,6 +41,16 @@ class LeadCreate(BaseModel):
     priority: LeadPriority = "normal"
     follow_up_at: datetime | None = None
     notes: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("conversation_id")
+    @classmethod
+    def validate_form_submission_id(cls, value: str | None) -> str | None:
+        if value and value.startswith("lead-form-"):
+            try:
+                UUID(value.removeprefix("lead-form-"))
+            except ValueError as exc:
+                raise ValueError("Form submission ID must contain a UUID.") from exc
+        return value
 
 
 class LeadUpdate(BaseModel):
@@ -97,6 +108,10 @@ def _enqueue_lead_events(db: Session, lead: Lead, *, created: bool, status_chang
         queue_workflow_event(db, event_key=f"lead-follow-up:{lead.id}:{lead.follow_up_at.isoformat()}", event_type="follow_up.scheduled", data={"tenant_id": lead.tenant_id, "lead_id": lead.id, "employee_id": lead.employee_id, "follow_up_at": lead.follow_up_at.isoformat()})
 
 
+def _matches_form_payload(lead: Lead, values: dict) -> bool:
+    return all(getattr(lead, field) == values[field] for field in _FORM_IDENTITY_FIELDS)
+
+
 @router.post("", response_model=LeadRead, status_code=status.HTTP_201_CREATED)
 def create_lead(lead_data: LeadCreate, tenant_id: str = Depends(tenant_id_for_request), db: Session = Depends(get_db)):
     employee = db.scalar(select(Employee).where(Employee.id == lead_data.employee_id, Employee.tenant_id == tenant_id))
@@ -105,14 +120,32 @@ def create_lead(lead_data: LeadCreate, tenant_id: str = Depends(tenant_id_for_re
     values = lead_data.model_dump(exclude={"employee_id", "conversation_id"})
     conversation_id = lead_data.conversation_id or f"manual-{uuid4().hex}"
     lead = db.scalar(select(Lead).where(Lead.tenant_id == tenant_id, Lead.employee_id == employee.id, Lead.conversation_id == conversation_id))
-    created = lead is None
-    if created:
-        lead = Lead(tenant_id=tenant_id, employee_id=employee.id, conversation_id=conversation_id, **values)
-        db.add(lead)
-        _enqueue_lead_events(db, lead, created=True, status_changed=lead.status == "qualified", follow_up_changed=lead.follow_up_at is not None)
     try:
+        created = lead is None
+        if created:
+            lead = Lead(tenant_id=tenant_id, employee_id=employee.id, conversation_id=conversation_id, **values)
+            db.add(lead)
+            _enqueue_lead_events(db, lead, created=True, status_changed=lead.status == "qualified", follow_up_changed=lead.follow_up_at is not None)
+        elif conversation_id.startswith("lead-form-"):
+            # Form submissions reuse this stable conversation ID across transport retries.
+            # Return the existing record only when the submitted customer payload is unchanged.
+            if not _matches_form_payload(lead, values):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Lead submission ID was already used with different form data.")
         db.commit()
         db.refresh(lead)
+    except IntegrityError:
+        db.rollback()
+        if conversation_id.startswith("lead-form-"):
+            existing = db.scalar(select(Lead).where(
+                Lead.tenant_id == tenant_id,
+                Lead.employee_id == employee.id,
+                Lead.conversation_id == conversation_id,
+            ))
+            if existing is not None:
+                if not _matches_form_payload(existing, values):
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Lead submission ID was already used with different form data.") from None
+                return existing
+        raise HTTPException(status_code=500, detail="Unable to save lead.") from None
     except SQLAlchemyError:
         db.rollback()
         raise HTTPException(status_code=500, detail="Unable to save lead.") from None

@@ -62,7 +62,10 @@ def _event_view(event: WorkflowEvent) -> dict:
 
 
 @router.get("")
-def get_workflow_overview(db: Session = Depends(get_db)):
+def get_workflow_overview(
+    tenant_id: str = Depends(tenant_id_for_request),
+    db: Session = Depends(get_db),
+):
     settings = {item.slug: item.enabled for item in db.scalars(select(WorkflowSetting)).all()}
     templates = [
         {
@@ -93,7 +96,16 @@ def list_workflow_executions(limit: int = 50, tenant_id: str = Depends(tenant_id
 
 
 @router.patch("/{slug}")
-def update_workflow_enabled(slug: str, changes: ToggleRequest, db: Session = Depends(get_db)):
+def update_workflow_enabled(
+    slug: str,
+    changes: ToggleRequest,
+    tenant_id: str = Depends(tenant_id_for_request),
+    db: Session = Depends(get_db),
+):
+    # Workflow template switches are platform-wide until settings become
+    # tenant-scoped. Keep their current default-tenant-only ownership model.
+    if tenant_id != "default":
+        raise HTTPException(status_code=403, detail="Workflow settings are managed by the platform tenant.")
     if not set_template_enabled(db, slug, changes.enabled):
         raise HTTPException(status_code=404, detail="Workflow template not found.")
     return {"slug": slug, "enabled": changes.enabled}
@@ -131,7 +143,9 @@ async def receive_follow_up_due(
     expected = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest() if secret else ""
     if not secret or not signature or not hmac.compare_digest(expected, signature):
         raise HTTPException(status_code=401, detail="Invalid workflow signature.")
-    lead = db.get(Lead, payload.lead_id)
+    lead = db.scalar(
+        select(Lead).where(Lead.id == payload.lead_id, Lead.tenant_id == payload.tenant_id)
+    )
     if lead is None:
         raise HTTPException(status_code=404, detail="Lead not found.")
     follow_up_at = lead.follow_up_at

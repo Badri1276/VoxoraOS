@@ -47,10 +47,19 @@ class DatabaseMigrationTests(unittest.TestCase):
                 self.assertIn("workflow_events", tables)
                 self.assertIn("workflow_event_claims", tables)
                 self.assertIn("call_recovery_jobs", tables)
+                self.assertIn("lead_call_authorizations", tables)
+                self.assertIn("lead_call_jobs", tables)
                 self.assertEqual(
                     connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
-                    "20261204_0001",
+                    "20261206_0002",
                 )
+                policy_columns = {row[1] for row in connection.execute("PRAGMA table_info(call_recovery_policies)")}
+                self.assertIn("lead_outbound_enabled", policy_columns)
+                lead_indexes = {
+                    row[1]: row for row in connection.execute("PRAGMA index_list(leads)")
+                }
+                self.assertIn("uq_leads_tenant_employee_conversation", lead_indexes)
+                self.assertEqual(lead_indexes["uq_leads_tenant_employee_conversation"][2], 1)
             finally:
                 connection.close()
 
@@ -95,6 +104,9 @@ class DatabaseMigrationTests(unittest.TestCase):
                     INSERT INTO leads VALUES
                       (9, 7, 'legacy-conversation', 'Legacy lead', '+14155550124',
                        NULL, NULL, NULL, NULL, NULL, NULL, 'new', '2025-01-02');
+                    INSERT INTO call_recovery_policies VALUES
+                      ('default', 1, 'UTC', '0,1,2,3,4', '09:00', '17:00',
+                       NULL, NULL, '2025-01-02');
                     """
                 )
             finally:
@@ -115,6 +127,12 @@ class DatabaseMigrationTests(unittest.TestCase):
                 policy_columns = {
                     row[1] for row in connection.execute("PRAGMA table_info(call_recovery_policies)")
                 }
+                policy_flags = connection.execute(
+                    "SELECT enabled, lead_outbound_enabled FROM call_recovery_policies WHERE tenant_id='default'"
+                ).fetchone()
+                lead_indexes = {
+                    row[1]: row for row in connection.execute("PRAGMA index_list(leads)")
+                }
             finally:
                 connection.close()
 
@@ -122,9 +140,56 @@ class DatabaseMigrationTests(unittest.TestCase):
             self.assertEqual(lead[:4], ("Legacy lead", "+14155550124", "normal", "default"))
             self.assertEqual(lead[4], "2025-01-02")
             self.assertTrue(
-                {"sms_sender_number", "business_name", "alert_email", "booking_url"}
+                {"lead_outbound_enabled", "sms_sender_number", "business_name", "alert_email", "booking_url"}
                 .issubset(policy_columns)
             )
+            self.assertEqual(policy_flags, (1, 0))
+            self.assertIn("uq_leads_tenant_employee_conversation", lead_indexes)
+            self.assertEqual(lead_indexes["uq_leads_tenant_employee_conversation"][2], 1)
+
+    def test_lead_submission_migration_refuses_existing_duplicate_rows_without_deleting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "duplicate-leads.sqlite"
+            connection = sqlite3.connect(path)
+            try:
+                connection.executescript(
+                    """
+                    CREATE TABLE employees (
+                      id INTEGER PRIMARY KEY, name VARCHAR(80) NOT NULL,
+                      role VARCHAR(100) NOT NULL, instructions TEXT NOT NULL,
+                      language VARCHAR(35) NOT NULL, code_mixing BOOLEAN NOT NULL,
+                      voice VARCHAR(80) NOT NULL, created_at TIMESTAMP NOT NULL,
+                      updated_at TIMESTAMP NOT NULL
+                    );
+                    CREATE TABLE leads (
+                      id INTEGER PRIMARY KEY, employee_id INTEGER NOT NULL,
+                      conversation_id VARCHAR(100) NOT NULL,
+                      customer_name VARCHAR(100), phone VARCHAR(20),
+                      property_type VARCHAR(50), location VARCHAR(150), bhk INTEGER,
+                      budget VARCHAR(100), timeline VARCHAR(100), requirements TEXT,
+                      status VARCHAR(30) NOT NULL, created_at TIMESTAMP NOT NULL
+                    );
+                    INSERT INTO employees VALUES
+                      (7, 'Legacy employee', 'Support', 'Keep existing data',
+                       'en-IN', 0, 'Voice', '2025-01-01', '2025-01-02');
+                    INSERT INTO leads VALUES
+                      (9, 7, 'same-form', 'Legacy lead A', '+14155550124',
+                       NULL, NULL, NULL, NULL, NULL, NULL, 'new', '2025-01-02'),
+                      (10, 7, 'same-form', 'Legacy lead B', '+14155550125',
+                       NULL, NULL, NULL, NULL, NULL, NULL, 'new', '2025-01-02');
+                    """
+                )
+            finally:
+                connection.close()
+
+            result = self.migrate(path)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("duplicate tenant/employee/conversation", result.stderr)
+            connection = sqlite3.connect(path)
+            try:
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM leads").fetchone()[0], 2)
+            finally:
+                connection.close()
 
     def test_production_schema_check_rejects_unmigrated_database(self):
         with tempfile.TemporaryDirectory() as directory:

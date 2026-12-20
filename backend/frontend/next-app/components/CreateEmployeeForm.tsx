@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { createEmployee, draftEmployee, type EmployeeCreateInput } from "@/lib/api";
+import { createEmployee, draftEmployee, getTtsOptions, type EmployeeCreateInput, type TtsOptions } from "@/lib/api";
 import { validateEmployeeDraft } from "@/lib/employeeValidation";
 import { useEmployees } from "@/components/EmployeeProvider";
 
@@ -21,9 +21,9 @@ const languages = [
 
 const roles = [
   "Sales",
-  "Customer support",
+  "Outbound customer follow-up",
   "Lead qualification",
-  "Appointment booking",
+  "Outbound appointment booking",
 ] as const;
 
 export function CreateEmployeeForm() {
@@ -35,7 +35,12 @@ export function CreateEmployeeForm() {
   const [instructions, setInstructions] = useState("");
   const [language, setLanguage] = useState<string>(languages[0][1]);
   const [codeMixing, setCodeMixing] = useState(false);
-  const [voice, setVoice] = useState("Nalini");
+  const [voice, setVoice] = useState("Shivani");
+  const [ttsModel, setTtsModel] = useState<EmployeeCreateInput["tts_model"]>("timbre-v3.0");
+  const [sttModel, setSttModel] = useState<EmployeeCreateInput["stt_model"]>("prisma-v3.0");
+  const [ttsOptions, setTtsOptions] = useState<TtsOptions | null>(null);
+  useEffect(() => { getTtsOptions().then((value) => { setTtsOptions(value); const first = value.models.find((m) => m.id === "timbre-v3.0")?.voices[0]; if (first) setVoice(first.id); }).catch(() => setTtsOptions(null)); }, []);
+  const availableVoices = ttsOptions?.models.find((m) => m.id === ttsModel)?.voices ?? [];
   const [draftPrompt, setDraftPrompt] = useState("");
   const [drafting, setDrafting] = useState(false);
   const [draftFeedback, setDraftFeedback] = useState<{
@@ -81,6 +86,8 @@ export function CreateEmployeeForm() {
       language,
       code_mixing: codeMixing,
       voice,
+      tts_model: ttsModel,
+      stt_model: sttModel,
     };
 
     setSubmitting(true);
@@ -92,7 +99,7 @@ export function CreateEmployeeForm() {
         message: `${payload.name} was added to your voice team. Returning to the dashboard…`,
       });
       redirectTimer.current = window.setTimeout(
-        () => router.push("/#employees"),
+        () => router.push("/workspace#employees"),
         1200,
       );
     } catch (error: unknown) {
@@ -296,6 +303,12 @@ export function CreateEmployeeForm() {
 
         <div className="form-field-grid">
           <div className="form-field">
+            <label htmlFor="employee-stt-model">Speech recognition model <span>Required</span></label>
+            <select id="employee-stt-model" value={sttModel} onChange={(event) => setSttModel(event.target.value as EmployeeCreateInput["stt_model"])}>
+              <option value="prisma-v2.5">Gnani Prisma v2.5</option><option value="prisma-v3.0">Gnani Prisma v3.0</option>
+            </select>
+          </div>
+          <div className="form-field">
             <label htmlFor="employee-language">Language <span>Required</span></label>
             <select
               id="employee-language"
@@ -310,11 +323,17 @@ export function CreateEmployeeForm() {
           </div>
 
           <div className="form-field">
-            <label htmlFor="employee-voice">Voice <span>Required</span></label>
-            <select id="employee-voice" name="voice" value={voice} onChange={(event) => setVoice(event.target.value)}>
-              <option value="Nalini">Nalini</option>
+              <label htmlFor="employee-tts-model">TTS model <span>Required</span></label>
+              <select id="employee-tts-model" value={ttsModel} onChange={(event) => { const model = event.target.value as EmployeeCreateInput["tts_model"]; setTtsModel(model); setVoice(ttsOptions?.models.find((m) => m.id === model)?.voices[0]?.id ?? ""); }}>
+                <option value="timbre-v2.5">Gnani Timbre v2.5</option><option value="timbre-v3.0">Gnani Timbre v3.0</option>
+              </select>
+            </div>
+            <div className="form-field">
+              <label htmlFor="employee-voice">Voice <span>Required</span></label>
+              <select id="employee-voice" name="voice" value={voice} onChange={(event) => setVoice(event.target.value)} disabled={!ttsOptions}>
+                {availableVoices.map((option) => <option key={option.id} value={option.id}>{option.id} — {option.language}</option>)}
             </select>
-            <small className="field-hint">Nalini is the currently available voice.</small>
+              <small className="field-hint">Voice options are filtered by model and sourced from Gnani’s catalog.</small>
           </div>
         </div>
 
@@ -334,7 +353,7 @@ export function CreateEmployeeForm() {
         </label>
 
         <div className="form-actions">
-          <button className="button button-secondary" type="button" onClick={() => router.push("/")} disabled={submitting}>
+          <button className="button button-secondary" type="button" onClick={() => router.push("/workspace")} disabled={submitting}>
             Cancel
           </button>
           <button className="button button-primary" type="submit" disabled={submitting}>

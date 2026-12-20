@@ -9,6 +9,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, select, text, inspect
@@ -208,9 +209,12 @@ class WorkflowAndCallActivityTests(unittest.TestCase):
             queue_b = workflow_service.queue_workflow_event(db, event_key="lead:1", event_type="lead.created", data={"tenant_id": "tenant-b", "lead_id": 1})
             db.commit()
             self.assertNotEqual(queue_a, queue_b)
-        credentials = json.dumps({"tenant-a": "a-secret", "tenant-b": "b-secret"})
+        credentials = json.dumps({
+            "tenant-a": "a-secret-key-for-tests-at-least-32-bytes",
+            "tenant-b": "b-secret-key-for-tests-at-least-32-bytes",
+        })
         with patch.dict(os.environ, {"VOXORA_TENANT_KEYS": credentials}):
-            response = self.client.get("/api/workflows/executions", headers={"X-Voxora-Tenant-Id": "tenant-a", "X-Voxora-Tenant-Key": "a-secret"})
+            response = self.client.get("/api/workflows/executions", headers={"X-Voxora-Tenant-Id": "tenant-a", "X-Voxora-Tenant-Key": "a-secret-key-for-tests-at-least-32-bytes"})
             denied = self.client.get("/api/workflows/executions", headers={"X-Voxora-Tenant-Id": "tenant-b", "X-Voxora-Tenant-Key": "wrong"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual([item["tenant_id"] for item in response.json()["executions"]], ["tenant-a"])
@@ -239,6 +243,48 @@ class WorkflowAndCallActivityTests(unittest.TestCase):
             event = db.query(WorkflowEvent).filter(WorkflowEvent.event_type == "lead.qualified").one()
             self.assertEqual(json.loads(event.payload)["data"]["email"], "ravi@example.com")
 
+    def test_lead_form_replay_is_idempotent_and_rejects_changed_payload(self):
+        form = {
+            "employee_id": self.employee_id,
+            "conversation_id": "lead-form-550e8400-e29b-41d4-a716-446655440000",
+            "customer_name": "Form Lead",
+            "phone": "+14155550124",
+            "email": "form@example.com",
+            "requirements": "Interested in a consultation.",
+        }
+        first = self.client.post("/api/leads", json=form)
+        replay = self.client.post("/api/leads", json=form)
+        changed = self.client.post("/api/leads", json={**form, "phone": "+14155550125"})
+        separate = self.client.post("/api/leads", json={
+            **form,
+            "conversation_id": "lead-form-" + str(uuid4()),
+            "customer_name": "Separate Form Lead",
+        })
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(replay.status_code, 201, replay.text)
+        self.assertEqual(replay.json()["id"], first.json()["id"])
+        self.assertEqual(changed.status_code, 409, changed.text)
+        self.assertIn("different form data", changed.json()["detail"])
+        self.assertEqual(separate.status_code, 201, separate.text)
+        self.assertNotEqual(separate.json()["id"], first.json()["id"])
+        with self.Session() as db:
+            leads = db.query(Lead).filter(Lead.conversation_id == form["conversation_id"]).all()
+            events = db.query(WorkflowEvent).filter(WorkflowEvent.event_key == f"default:lead-created:{first.json()['id']}").all()
+        self.assertEqual(len(leads), 1)
+        self.assertEqual(len(events), 1)
+
+    def test_lead_form_rejects_invalid_submission_uuid_before_persisting(self):
+        conversation_id = "lead-form-not-a-uuid"
+        response = self.client.post("/api/leads", json={
+            "employee_id": self.employee_id,
+            "conversation_id": conversation_id,
+            "customer_name": "Invalid Submission ID",
+            "phone": "+14155550124",
+        })
+        self.assertEqual(response.status_code, 422, response.text)
+        with self.Session() as db:
+            self.assertEqual(db.query(Lead).filter(Lead.conversation_id == conversation_id).count(), 0)
+
     def test_livekit_call_start_finish_detail_and_event_persistence(self):
         started_at = datetime.now(timezone.utc).isoformat()
         started = self.client.post("/api/calls/start", json={"call_id": "voxora-call-test-1", "employee_id": self.employee_id, "started_at": started_at})
@@ -263,6 +309,68 @@ class WorkflowAndCallActivityTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/calls?employee_id=" + str(self.employee_id)).json()["calls"][0]["call_id"], "voxora-call-test-1")
         with self.Session() as db:
             self.assertEqual(db.query(WorkflowEvent).filter(WorkflowEvent.event_type == "appointment.requested").count(), 1)
+
+    def test_livekit_token_dispatch_metadata_uses_authenticated_tenant(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        tenant_id = "tenant-livekit-token-test"
+        tenant_key = "unit-test-key-for-tenant-auth-tests-at-least-32-bytes"
+        with self.Session() as db:
+            employee = Employee(
+                tenant_id=tenant_id,
+                name="Tenant Voice Employee",
+                role="Assistant",
+                instructions="Use confirmed facts.",
+                language="en-US",
+                code_mixing=False,
+                voice="TestVoice",
+            )
+            db.add(employee)
+            db.commit()
+            employee_id = employee.id
+
+        token_builder = MagicMock()
+        token_builder.with_identity.return_value = token_builder
+        token_builder.with_ttl.return_value = token_builder
+        token_builder.with_grants.return_value = token_builder
+        token_builder.with_room_config.return_value = token_builder
+        token_builder.to_jwt.return_value = "test-livekit-token"
+        dispatch_factory = MagicMock(
+            side_effect=lambda **kwargs: SimpleNamespace(**kwargs)
+        )
+        room_config_factory = MagicMock(
+            side_effect=lambda **kwargs: SimpleNamespace(**kwargs)
+        )
+
+        with (
+            patch.object(main, "LIVEKIT_URL", "wss://livekit.example.invalid"),
+            patch.object(main, "LIVEKIT_API_KEY", "test-api-key"),
+            patch.object(main, "LIVEKIT_API_SECRET", "test-api-secret"),
+            patch("livekit.api.AccessToken", return_value=token_builder),
+            patch("livekit.api.VideoGrants"),
+            patch("livekit.api.RoomAgentDispatch", dispatch_factory),
+            patch("livekit.api.RoomConfiguration", room_config_factory),
+            patch.dict(
+                os.environ,
+                {"VOXORA_TENANT_KEYS": json.dumps({tenant_id: tenant_key})},
+            ),
+        ):
+            response = self.client.post(
+                "/api/livekit/token",
+                json={"employee_id": employee_id},
+                headers={
+                    "X-Voxora-Tenant-Id": tenant_id,
+                    "X-Voxora-Tenant-Key": tenant_key,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        room_config = token_builder.with_room_config.call_args.args[0]
+        dispatch = room_config.agents[0]
+        metadata = json.loads(dispatch.metadata)
+        self.assertEqual(metadata["employee_id"], employee_id)
+        self.assertEqual(metadata["tenant_id"], tenant_id)
 
     def test_post_call_analysis_stores_summary_without_creating_empty_lead(self):
         messages = [{"role": "user", "content": "I am browsing options."}, {"role": "assistant", "content": "I can help compare options."}]
@@ -717,6 +825,42 @@ class WorkflowAndCallActivityTests(unittest.TestCase):
             self.assertEqual(job.reason, "livekit_dial_result_unknown")
             self.assertEqual(job.attempts, 1)
 
+    def test_livekit_cleanup_error_after_sip_acceptance_is_not_redialed(self):
+        from unittest.mock import MagicMock
+        with self.Session() as db:
+            db.add(CallRecoveryPolicy(
+                tenant_id="default", enabled=True, timezone="UTC", weekdays="0,1,2,3,4,5,6",
+                start_local="00:00", end_local="23:59", sip_trunk_id="mock-trunk",
+                outbound_caller_id="+14155550123",
+            ))
+            db.add(CallRecoveryConsent(
+                tenant_id="default", phone="+14155550124", callback_consent=True,
+                do_not_call=False, consent_source="test fixture",
+            ))
+            job = CallRecoveryJob(
+                tenant_id="default", event_key="cleanup-after-sip", call_id="cleanup-after-sip",
+                employee_id=self.employee_id, phone="+14155550124", status="queued",
+                scheduled_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+            )
+            db.add(job); db.commit(); job_id = job.id
+        fake_lk = MagicMock()
+        fake_lk.room.create_room = AsyncMock()
+        fake_lk.agent_dispatch.create_dispatch = AsyncMock()
+        fake_lk.sip.create_sip_participant = AsyncMock()
+        fake_lk.__aenter__ = AsyncMock(return_value=fake_lk)
+        fake_lk.__aexit__ = AsyncMock(side_effect=RuntimeError("cleanup failed"))
+        config = {"LIVEKIT_URL":"wss://livekit.example.invalid", "LIVEKIT_API_KEY":"test-key", "LIVEKIT_API_SECRET":"test-secret"}
+        with patch.object(call_recovery, "SessionLocal", self.Session), \
+             patch.object(call_recovery, "ZoneInfo", return_value=timezone.utc), \
+             patch("livekit.api.LiveKitAPI", return_value=fake_lk), patch.dict(os.environ, config):
+            asyncio.run(call_recovery._dispatch_one(job_id))
+            asyncio.run(call_recovery._dispatch_one(job_id))
+        self.assertEqual(fake_lk.sip.create_sip_participant.await_count, 1)
+        with self.Session() as db:
+            job = db.get(CallRecoveryJob, job_id)
+            self.assertEqual(job.status, "outcome_unknown")
+            self.assertEqual(job.reason, "livekit_dial_result_unknown")
+
     def test_appointment_event_has_contact_context_but_no_unconfirmed_slot(self):
         with self.Session() as db:
             lead = Lead(
@@ -774,14 +918,16 @@ class WorkflowAndCallActivityTests(unittest.TestCase):
             conn.execute(text("CREATE TABLE call_recovery_policies (tenant_id VARCHAR(80) PRIMARY KEY, enabled BOOLEAN NOT NULL, timezone VARCHAR(80) NOT NULL, weekdays VARCHAR(32) NOT NULL, start_local VARCHAR(5) NOT NULL, end_local VARCHAR(5) NOT NULL, sip_trunk_id VARCHAR(180), outbound_caller_id VARCHAR(30), updated_at TIMESTAMP NOT NULL)"))
             conn.execute(text("INSERT INTO employees (id,name,role,instructions,language,code_mixing,voice,created_at,updated_at) VALUES (1,'Asha','Sales','Existing','en-IN',0,'Nalini',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
             conn.execute(text("INSERT INTO leads (id,employee_id,conversation_id,status,created_at) VALUES (1,1,'old-call','new',CURRENT_TIMESTAMP)"))
+            conn.execute(text("INSERT INTO call_recovery_policies (tenant_id,enabled,timezone,weekdays,start_local,end_local,updated_at) VALUES ('default',1,'UTC','0,1,2,3,4','09:00','17:00',CURRENT_TIMESTAMP)"))
         with patch.object(database, "engine", legacy_engine):
             database.create_database()
         columns = {column["name"] for column in inspect(legacy_engine).get_columns("leads")}
         self.assertTrue({"priority", "intent", "follow_up_at", "notes", "updated_at"}.issubset(columns))
         policy_columns = {column["name"] for column in inspect(legacy_engine).get_columns("call_recovery_policies")}
-        self.assertTrue({"sms_sender_number", "business_name", "alert_email", "booking_url"}.issubset(policy_columns))
+        self.assertTrue({"lead_outbound_enabled", "sms_sender_number", "business_name", "alert_email", "booking_url"}.issubset(policy_columns))
         with legacy_engine.connect() as conn:
             self.assertEqual(conn.execute(text("SELECT conversation_id FROM leads WHERE id=1")).scalar_one(), "old-call")
+            self.assertEqual(conn.execute(text("SELECT enabled,lead_outbound_enabled FROM call_recovery_policies WHERE tenant_id='default'")).one(), (1, 0))
         legacy_engine.dispose()
 
 

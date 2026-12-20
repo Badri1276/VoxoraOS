@@ -24,13 +24,16 @@ from employee_routes import router as employee_router
 from knowledge_routes import router as knowledge_router
 from models import Employee
 from lead_routes import router as lead_router
+from lead_call_routes import router as lead_call_router
 from call_routes import router as call_router
 from workflow_routes import router as workflow_router
 from workflow_service import dispatch_pending_workflow_events
 from call_recovery import callback_dispatch_loop
+from lead_call_service import lead_call_dispatch_loop
 from schema_migrations import assert_schema_current
-from tenant_security import tenant_id_for_request
+from tenant_security import tenant_id_for_request, validate_tenant_auth_configuration
 from lead_service import extract_lead_from_conversation, save_or_update_lead
+from tts_catalog import is_valid_tts_selection
 import models  # Register SQLAlchemy models before create_all runs.
 import re
 
@@ -47,6 +50,7 @@ LIVEKIT_URL = os.getenv("LIVEKIT_URL")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET")
 LIVEKIT_AGENT_NAME = os.getenv("LIVEKIT_AGENT_NAME", "voxora-employee")
+LIVEKIT_AGENT_DEPLOYMENT = os.getenv("LIVEKIT_AGENT_DEPLOYMENT", "").strip()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -58,18 +62,24 @@ async def lifespan(app: FastAPI):
     app.state.http_client = httpx.AsyncClient(timeout=60.0)
     outbox_task = asyncio.create_task(_workflow_outbox_loop())
     callback_task = asyncio.create_task(callback_dispatch_loop())
+    lead_call_task = asyncio.create_task(lead_call_dispatch_loop())
 
     try:
         yield
     finally:
         outbox_task.cancel()
         callback_task.cancel()
+        lead_call_task.cancel()
         try:
             await outbox_task
         except asyncio.CancelledError:
             pass
         try:
             await callback_task
+        except asyncio.CancelledError:
+            pass
+        try:
+            await lead_call_task
         except asyncio.CancelledError:
             pass
         await app.state.http_client.aclose()
@@ -121,6 +131,7 @@ if APP_ENVIRONMENT == "production":
         raise RuntimeError(
             "Production requires VOXORA_DATABASE_URL to use PostgreSQL via psycopg."
         )
+    validate_tenant_auth_configuration()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_frontend_origins,
@@ -206,6 +217,7 @@ def create_livekit_token(
                     agents=[
                         livekit_api.RoomAgentDispatch(
                             agent_name=LIVEKIT_AGENT_NAME,
+                            deployment=LIVEKIT_AGENT_DEPLOYMENT,
                             metadata=dispatch_metadata,
                         )
                     ]
@@ -226,6 +238,7 @@ def create_livekit_token(
         identity=identity,
     )
 app.include_router(lead_router)
+app.include_router(lead_call_router)
 app.include_router(call_router)
 app.include_router(workflow_router)
 
@@ -257,7 +270,10 @@ def health_ready():
 
 
 @app.post("/api/voice/transcribe")
-async def transcribe_audio(audio: UploadFile = File(...)):
+async def transcribe_audio(
+    audio: UploadFile = File(...),
+    tenant_id: str = Depends(tenant_id_for_request),
+):
 
     if not GNANI_API_KEY:
         raise HTTPException(
@@ -319,8 +335,8 @@ class AgentRequest(BaseModel):
     message: str
     employee_id: int | None = None
 
-conversation_store = {}
-conversation_employee_ids: dict[str, int | None] = {}
+conversation_store: dict[tuple[str, str], list[dict[str, str]]] = {}
+conversation_employee_ids: dict[tuple[str, str], int | None] = {}
 
 LANGUAGE_NAMES = {
     "en-IN": "English",
@@ -349,11 +365,13 @@ LEGACY_SYSTEM_PROMPT = (
 )
 
 
-def get_requested_employee(employee_id: int | None, db: Session) -> Employee | None:
+def get_requested_employee(employee_id: int | None, tenant_id: str, db: Session) -> Employee | None:
     if employee_id is None:
         return None
 
-    employee = db.get(Employee, employee_id)
+    employee = db.scalar(
+        select(Employee).where(Employee.id == employee_id, Employee.tenant_id == tenant_id)
+    )
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Voice employee not found.")
     return employee
@@ -362,9 +380,11 @@ def get_requested_employee(employee_id: int | None, db: Session) -> Employee | N
 def select_conversation_employee(
     conversation_id: str,
     requested_employee_id: int | None,
+    tenant_id: str,
     db: Session,
 ) -> Employee | None:
-    bound_employee_id = conversation_employee_ids.get(conversation_id)
+    conversation_key = (tenant_id, conversation_id)
+    bound_employee_id = conversation_employee_ids.get(conversation_key)
     if (
         requested_employee_id is not None
         and bound_employee_id is not None
@@ -380,12 +400,12 @@ def select_conversation_employee(
         if requested_employee_id is not None
         else bound_employee_id
     )
-    employee = get_requested_employee(employee_id, db)
+    employee = get_requested_employee(employee_id, tenant_id, db)
 
     if requested_employee_id is not None:
-        conversation_employee_ids[conversation_id] = requested_employee_id
-    elif conversation_id not in conversation_employee_ids:
-        conversation_employee_ids[conversation_id] = None
+        conversation_employee_ids[conversation_key] = requested_employee_id
+    elif conversation_key not in conversation_employee_ids:
+        conversation_employee_ids[conversation_key] = None
 
     return employee
 
@@ -452,18 +472,20 @@ def employee_system_prompt(employee: Employee) -> str:
 
 def conversation_messages(
     conversation_id: str,
+    tenant_id: str,
     employee: Employee | None,
     legacy_system_prompt: str,
 ) -> list[dict[str, str]]:
-    if conversation_id not in conversation_store:
+    conversation_key = (tenant_id, conversation_id)
+    if conversation_key not in conversation_store:
         system_prompt = (
             employee_system_prompt(employee) if employee else legacy_system_prompt
         )
-        conversation_store[conversation_id] = [
+        conversation_store[conversation_key] = [
             {"role": "system", "content": system_prompt}
         ]
 
-    messages = conversation_store[conversation_id]
+    messages = conversation_store[conversation_key]
     if employee and messages:
         messages[0] = {
             "role": "system",
@@ -829,7 +851,10 @@ class SpeakRequest(BaseModel):
     text: str
 
 @app.post("/api/voice/speak")
-async def generate_speech(speak_request: SpeakRequest):
+async def generate_speech(
+    speak_request: SpeakRequest,
+    tenant_id: str = Depends(tenant_id_for_request),
+):
     if not GNANI_API_KEY:
         raise HTTPException(
             status_code=500,
@@ -901,7 +926,10 @@ async def generate_speech(speak_request: SpeakRequest):
 
 
 @app.post("/api/voice/echo")
-async def voice_echo(audio: UploadFile = File(...)):
+async def voice_echo(
+    audio: UploadFile = File(...),
+    tenant_id: str = Depends(tenant_id_for_request),
+):
     # Step 1: Check API key
     if not GNANI_API_KEY:
         raise HTTPException(
@@ -923,9 +951,10 @@ async def voice_echo(audio: UploadFile = File(...)):
         "X-API-Key-ID": GNANI_API_KEY
     }
 
+    selected_stt_model = employee.stt_model if employee else PRISMA_MODEL
     stt_data = {
-        "model": PRISMA_MODEL,
-        "language_code": "indic-auto",
+        "model": selected_stt_model,
+        "language_code": "indic-auto" if selected_stt_model == "prisma-v3.0" else (employee.language if employee else "te-IN"),
         "format": "transcribe"
     }
 
@@ -1030,11 +1059,16 @@ async def voice_echo(audio: UploadFile = File(...)):
 
 
 @app.post("/api/agent/respond")
-def agent_respond(request: AgentRequest, db: Session = Depends(get_db)):
+def agent_respond(
+    request: AgentRequest,
+    tenant_id: str = Depends(tenant_id_for_request),
+    db: Session = Depends(get_db),
+):
 
     employee = select_conversation_employee(
         request.conversation_id,
         request.employee_id,
+        tenant_id,
         db,
     )
 
@@ -1049,6 +1083,7 @@ def agent_respond(request: AgentRequest, db: Session = Depends(get_db)):
     LEGACY_SYSTEM_PROMPT
     messages = conversation_messages(
         conversation_id,
+        tenant_id,
         employee,
         LEGACY_SYSTEM_PROMPT,
     )
@@ -1103,10 +1138,19 @@ async def voice_conversation(
     conversation_id: str = Form(...),
     audio: UploadFile = File(...),
     employee_id: int | None = Form(default=None),
+    tenant_id: str = Depends(tenant_id_for_request),
     db: Session = Depends(get_db),
 ):
     request_started = time.perf_counter()
-    employee = select_conversation_employee(conversation_id, employee_id, db)
+    employee = select_conversation_employee(conversation_id, employee_id, tenant_id, db)
+    if employee and not is_valid_tts_selection(employee.tts_model, employee.voice):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Voice '{employee.voice}' is not supported by model "
+                f"'{employee.tts_model}'. Choose a compatible voice in employee settings."
+            ),
+        )
     
     if not GNANI_API_KEY or not SARVAM_API_KEY:
         raise HTTPException(
@@ -1178,6 +1222,7 @@ async def voice_conversation(
         LEGACY_SYSTEM_PROMPT
         messages = conversation_messages(
             conversation_id,
+            tenant_id,
             employee,
             LEGACY_SYSTEM_PROMPT,
         )
@@ -1212,7 +1257,7 @@ async def voice_conversation(
             # 3. TIMBRE: Convert AI response into speech
             tts_payload = {
             "text": tts_text,
-                "model": "timbre-v2.5",
+                "model": employee.tts_model if employee else "timbre-v2.5",
                 "voice": employee.voice if employee else "Yukti",
                 "language": employee.language if employee else "te-IN",
                 "speed": 1,

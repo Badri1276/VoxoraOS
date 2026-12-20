@@ -14,8 +14,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_, select, update
 
 from database import SessionLocal
-from models import CallRecoveryConsent, CallRecoveryJob, CallRecoveryPolicy, Employee, utc_now
+from models import CallRecord, CallRecoveryConsent, CallRecoveryJob, CallRecoveryPolicy, Employee, utc_now
 from automation_schema import E164
+from livekit_sip_dispatch import LiveKitSIPDispatchError, dispatch_sip_participant
 
 logger = logging.getLogger(__name__)
 def _business_open(policy: CallRecoveryPolicy, when: datetime) -> bool:
@@ -24,10 +25,12 @@ def _business_open(policy: CallRecoveryPolicy, when: datetime) -> bool:
         local = when.astimezone(zone)
         days = {int(day) for day in policy.weekdays.split(",") if day.strip()}
         start = time.fromisoformat(policy.start_local)
-        end = time.fromisoformat(policy.end_local)
+        end_of_day = policy.end_local == "24:00"
+        end = None if end_of_day else time.fromisoformat(policy.end_local)
     except (ValueError, ZoneInfoNotFoundError):
         return False
-    return local.weekday() in days and start <= local.timetz().replace(tzinfo=None) < end
+    local_time = local.timetz().replace(tzinfo=None)
+    return local.weekday() in days and start <= local_time and (end is None or local_time < end)
 
 
 def schedule_missed_call_recovery(db, *, tenant_id: str, event_key: str, call_id: str,
@@ -105,6 +108,12 @@ async def _dispatch_one(job_id: int) -> None:
         employee = db.scalar(select(Employee).where(
             Employee.id == job.employee_id, Employee.tenant_id == job.tenant_id, Employee.is_active.is_(True)
         ))
+        if not isinstance(job.phone, str) or not E164.fullmatch(job.phone):
+            job.status = "blocked"
+            job.reason = "invalid_or_missing_e164_phone"
+            job.updated_at = utc_now()
+            db.commit()
+            return
         if not (livekit_url and api_key and api_secret and policy and policy.enabled and
                 policy.sip_trunk_id and policy.outbound_caller_id and consent and
                 consent.callback_consent and not consent.do_not_call and employee and
@@ -120,28 +129,51 @@ async def _dispatch_one(job_id: int) -> None:
         tenant_id, employee_id, phone = job.tenant_id, job.employee_id, job.phone
         trunk_id, caller_id, room_name = policy.sip_trunk_id, policy.outbound_caller_id, job.room_name
         call_id = job.call_id
+        customer_name = db.scalar(select(CallRecord.customer_name).where(
+            CallRecord.tenant_id == tenant_id, CallRecord.call_id == call_id
+        ))
         db.commit()
 
     phase = "room"
     try:
         async with api.LiveKitAPI(livekit_url, api_key, api_secret) as lk:
-            await lk.room.create_room(api.CreateRoomRequest(
-                name=room_name, empty_timeout=300, max_participants=2,
-            ))
             metadata = json.dumps({
                 "employee_id": employee_id, "tenant_id": tenant_id,
                 "direction": "outbound_recovery", "call_id": call_id,
+                "customer_name": customer_name, "customer_phone": phone,
             }, separators=(",", ":"))
-            await lk.agent_dispatch.create_dispatch(api.CreateAgentDispatchRequest(
-                agent_name=agent_name, room=room_name, metadata=metadata,
-            ))
+            await dispatch_sip_participant(
+                livekit_api=lk,
+                agent_name=agent_name,
+                room_name=room_name,
+                metadata=metadata,
+                trunk_id=trunk_id,
+                caller_id=caller_id,
+                destination=phone,
+                participant_identity=f"recovery-customer-{job_id}",
+            )
+            # Treat an error during API-client cleanup as post-SIP and ambiguous too.
             phase = "sip"
-            await lk.sip.create_sip_participant(api.CreateSIPParticipantRequest(
-                sip_trunk_id=trunk_id, sip_call_to=phone, sip_number=caller_id,
-                room_name=room_name, participant_identity=f"recovery-customer-{job_id}",
-                participant_name="Customer", participant_metadata=metadata,
-                wait_until_answered=False,
-            ))
+    except LiveKitSIPDispatchError as exc:
+        phase = exc.phase
+        with SessionLocal() as db:
+            job = db.get(CallRecoveryJob, job_id)
+            if job and job.status == "dispatching":
+                if phase == "sip":
+                    # A SIP timeout may follow provider acceptance; never redial automatically.
+                    job.status = "outcome_unknown"
+                    job.reason = "livekit_dial_result_unknown"
+                elif job.attempts < 3:
+                    job.status = "queued"
+                    job.reason = "livekit_pre_dial_retry"
+                    job.scheduled_at = utc_now() + timedelta(seconds=10 * job.attempts)
+                else:
+                    job.status = "failed"
+                    job.reason = "livekit_pre_dial_retries_exhausted"
+                job.updated_at = utc_now()
+                db.commit()
+        logger.warning("missed_call_callback_dispatch_uncertain job_id=%d", job_id)
+        return
     except Exception:
         with SessionLocal() as db:
             job = db.get(CallRecoveryJob, job_id)

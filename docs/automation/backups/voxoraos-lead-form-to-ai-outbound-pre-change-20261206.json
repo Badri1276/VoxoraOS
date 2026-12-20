@@ -1,0 +1,868 @@
+{
+  "id": "9qxcqXhVEo31UhOv",
+  "name": "VoxoraOS — Lead Form to AI Outbound Call",
+  "active": false,
+  "isArchived": false,
+  "versionId": "eb930932-d5db-46fc-ae37-856f4f011696",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 17,
+  "createdAt": "2026-12-05T16:27:35.223Z",
+  "updatedAt": "2026-12-06T08:36:12.572Z",
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "binaryMode": "separate"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Development-only lead form flow using the default tenant and employee 1. Keep inactive; configure production tenant auth and employee securely before use.",
+  "scopes": [
+    "execution:delete",
+    "execution:list",
+    "execution:read",
+    "execution:reveal",
+    "workflow:create",
+    "workflow:delete",
+    "workflow:disableRedaction",
+    "workflow:enableRedaction",
+    "workflow:execute",
+    "workflow:execute-chat",
+    "workflow:export",
+    "workflow:import",
+    "workflow:list",
+    "workflow:move",
+    "workflow:publish",
+    "workflow:read",
+    "workflow:share",
+    "workflow:unpublish",
+    "workflow:unshare",
+    "workflow:update"
+  ],
+  "canExecute": true,
+  "connections": {
+    "Prepare Lead & Submission Key": {
+      "main": [
+        [
+          {
+            "node": "Create Lead Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorize Lead Call": {
+      "main": [
+        [
+          {
+            "node": "Has Authorization Request ID",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Submission Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Authorization Request ID": {
+      "main": [
+        [
+          {
+            "node": "Read Lead Call Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Submission Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Lead Call Status": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Call Status Final",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Submission Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Call Status Final": {
+      "main": [
+        [
+          {
+            "node": "Display Submission Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait Before Status Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Before Status Check": {
+      "main": [
+        [
+          {
+            "node": "Read Lead Call Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Lead Record": {
+      "main": [
+        [
+          {
+            "node": "Has Lead ID",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Lead Save Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Lead ID": {
+      "main": [
+        [
+          {
+            "node": "Consent Given",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Lead Save Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Enquiry & Call Consent": {
+      "main": [
+        [
+          {
+            "node": "Validate Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Submission": {
+      "main": [
+        [
+          {
+            "node": "Is Submission Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Submission Valid": {
+      "main": [
+        [
+          {
+            "node": "Prepare Lead & Submission Key",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consent Given": {
+      "main": [
+        [
+          {
+            "node": "Authorize Lead Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Display Consent Not Granted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Request a call about your enquiry",
+        "formDescription": "Share your details and choose whether VoxoraOS may call you about this enquiry.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Full name",
+              "fieldName": "full_name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Phone number",
+              "fieldName": "phone_number",
+              "placeholder": "+1 555 555 0100",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email (optional)",
+              "fieldType": "email",
+              "fieldName": "email"
+            },
+            {
+              "fieldLabel": "What can we help with?",
+              "fieldType": "textarea",
+              "fieldName": "enquiry",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Preferred language (optional)",
+              "fieldName": "preferred_language"
+            },
+            {
+              "fieldLabel": "Automated call consent",
+              "fieldType": "checkbox",
+              "fieldName": "call_consent",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "I consent to receive one automated phone call about this enquiry."
+                  }
+                ]
+              },
+              "limitSelection": "exact"
+            },
+            {
+              "fieldType": "hiddenField",
+              "fieldName": "submission_id"
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Submit enquiry"
+        }
+      },
+      "id": "953dfd5c-3cfe-4858-b3cf-a19c16745517",
+      "name": "Lead Enquiry & Call Consent",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        240,
+        304
+      ],
+      "webhookId": "46a3ec0b-a1d9-4d50-94cf-95da4c7cf2ee"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "lead_name",
+              "name": "lead_name",
+              "value": "={{ $json.full_name.trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "phone_number",
+              "name": "phone_number",
+              "value": "={{ $json.normalized_phone }}",
+              "type": "string"
+            },
+            {
+              "id": "email",
+              "name": "email",
+              "value": "={{ $json.email?.trim() || null }}",
+              "type": "string"
+            },
+            {
+              "id": "enquiry",
+              "name": "enquiry",
+              "value": "={{ $json.enquiry.trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "preferred_language",
+              "name": "preferred_language",
+              "value": "={{ $json.preferred_language?.trim() || null }}",
+              "type": "string"
+            },
+            {
+              "id": "call_consent",
+              "name": "call_consent",
+              "value": "={{ $json.call_consent === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "submission_id",
+              "name": "submission_id",
+              "value": "={{ $json.submission_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "925ff2cc-2ff8-4b87-ba72-5154793976f5",
+      "name": "Prepare Lead & Submission Key",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        400,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/leads",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Voxora-Tenant-Id",
+              "value": "default"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({employee_id: 1, conversation_id: 'lead-form-' + $('Prepare Lead & Submission Key').item.json.submission_id, customer_name: $('Prepare Lead & Submission Key').item.json.lead_name, phone: $('Prepare Lead & Submission Key').item.json.phone_number, email: $('Prepare Lead & Submission Key').item.json.email, requirements: $('Prepare Lead & Submission Key').item.json.enquiry}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "85db57c5-ee31-4348-bdbd-8c3d7ebea3c3",
+      "name": "Create Lead Record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        304
+      ],
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "call",
+        "from": "<__PLACEHOLDER_VALUE__BLOCKED: set a Voice-capable, verified caller ID after authorization__>",
+        "to": "<__PLACEHOLDER_VALUE__BLOCKED: use the phone number returned/authorized by backend__>",
+        "twiml": true,
+        "message": "<__PLACEHOLDER_VALUE__BLOCKED: use verified Twilio-to-LiveKit <Dial><Sip> routing; no TTS__>",
+        "options": {
+          "statusCallback": "<__PLACEHOLDER_VALUE__BLOCKED: configure approved backend status callback__>"
+        }
+      },
+      "id": "051ce25d-fdc9-4c62-abcd-c9ec6bd8fd16",
+      "name": "Twilio Make Call — BLOCKED: Voice/SIP Unverified",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        896,
+        640
+      ],
+      "disabled": true,
+      "credentials": {
+        "twilioApi": {
+          "id": "P7Xd6nlKKqEK50n4",
+          "name": "Twilio account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/lead-call-requests",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Voxora-Tenant-Id",
+              "value": "default"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $('Prepare Lead & Submission Key').item.json.submission_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({lead_id: Number($('Create Lead Record').item.json.id), employee_id: 1, consent: {granted: $('Prepare Lead & Submission Key').item.json.call_consent, text: 'I consent to receive one automated phone call about this enquiry.', version: 'lead-call-v1'}}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "41de61d2-6bbb-4f2a-a254-8eeb0ca02290",
+      "name": "Authorize Lead Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1680,
+        304
+      ],
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://127.0.0.1:8000/api/lead-call-requests/' + $('Authorize Lead Call').item.json.request_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Voxora-Tenant-Id",
+              "value": "default"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "1b0468e8-dbad-4d7d-a0c4-798724069334",
+      "name": "Read Lead Call Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1968,
+        304
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "call_status",
+              "name": "call_status",
+              "value": "={{ $json.state ?? $json.authorization_outcome ?? \"unavailable\" }}",
+              "type": "string"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "={{ $json.state === \"authorized\" && $json.dispatch_enabled === false ? \"Enquiry saved. A call could not be scheduled right now.\" : $json.state === \"authorized\" ? \"Enquiry saved. Your call request is authorized and pending.\" : $json.state === \"denied\" ? \"Enquiry saved. The call was not authorized.\" : $json.request_id && $json.state ? \"Enquiry saved. Current call status: \" + $json.state + \".\" : \"Enquiry saved, but call status could not be verified. Retry the same submission to retrieve its status safely.\" }}",
+              "type": "string"
+            },
+            {
+              "id": "submission_id",
+              "name": "submission_id",
+              "value": "={{ $('Prepare Lead & Submission Key').item.json.submission_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b12af265-5211-47f4-a460-a2b65a25e932",
+      "name": "Display Submission Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2256,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "request_id_exists",
+              "leftValue": "={{ $json.request_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2c9b558a-61f7-4e15-9fc0-8870d8e765d6",
+      "name": "Has Authorization Request ID",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1776,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "status_terminal",
+              "leftValue": "={{ !$json.state || ['denied','completed','failed','interrupted','incomplete','blocked','outcome_unknown'].includes($json.state) || ($json.state === 'authorized' && $json.dispatch_enabled === false) || $runIndex >= 11 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a9f12222-a8c3-4740-b625-6d207bd366b0",
+      "name": "Is Lead Call Status Final",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2256,
+        304
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "13dad527-7f82-4084-a66a-a89195f12f56",
+      "name": "Wait Before Status Check",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2544,
+        512
+      ],
+      "webhookId": "b101e1da-0a7e-4d08-8a78-2b26d121adb4"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "lead_id_exists",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7e2f6761-bcbf-480a-91b6-34d9ee6f989c",
+      "name": "Has Lead ID",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        944,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "call_status",
+              "name": "call_status",
+              "value": "unavailable",
+              "type": "string"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "We couldn’t confirm this enquiry was saved. Retry the same submission, or start another enquiry to change its details.",
+              "type": "string"
+            },
+            {
+              "id": "submission_id",
+              "name": "submission_id",
+              "value": "={{ $('Prepare Lead & Submission Key').item.json.submission_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8160c77e-189a-4132-9c6d-f509d7a3484c",
+      "name": "Display Lead Save Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1200,
+        560
+      ]
+    },
+    {
+      "id": "63d9d98e-88e7-4f30-9b86-844397a15944",
+      "name": "Validate Submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        304
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const raw = $json;\nconst consentText = \"I consent to receive one automated phone call about this enquiry.\";\nconst submissionId = String(raw.submission_id ?? \"\").trim();\nconst uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\n\nconst rawPhone = String(raw.phone_number ?? \"\").trim();\nconst phoneCharactersAllowed = /^[+0-9().\\s-]+$/.test(rawPhone);\nconst normalizedPhone = rawPhone.replace(/[().\\s-]/g, \"\");\nconst phoneValid = phoneCharactersAllowed && /^\\+[1-9]\\d{1,14}$/.test(normalizedPhone);\n\nconst submittedConsent = Array.isArray(raw.call_consent)\n  ? raw.call_consent.includes(consentText)\n  : raw.call_consent === consentText || raw.call_consent === true;\nconst consentValueValid = raw.call_consent == null\n  || raw.call_consent === \"\"\n  || raw.call_consent === false\n  || (Array.isArray(raw.call_consent) && raw.call_consent.length === 0)\n  || submittedConsent;\n\nconst fullName = String(raw.full_name ?? \"\").trim();\nconst enquiry = String(raw.enquiry ?? \"\").trim();\nconst errors = [];\nif (!uuidV4.test(submissionId)) errors.push(\"This form submission has no valid retry ID. Reload the enquiry form and submit again.\");\nif (!phoneValid) errors.push(\"Enter a valid international phone number in E.164 format, such as +919701157344.\");\nif (!consentValueValid) errors.push(\"The call consent value was not recognized.\");\nif (!fullName) errors.push(\"Enter your name.\");\nif (!enquiry) errors.push(\"Describe what you need help with.\");\n\nreturn {\n  json: {\n    ...raw,\n    submission_id: submissionId,\n    normalized_phone: normalizedPhone,\n    call_consent: submittedConsent,\n    submission_valid: errors.length === 0,\n    validation_errors: errors,\n    full_name: fullName,\n    enquiry\n  }\n};"
+      }
+    },
+    {
+      "id": "21f53d89-34ae-446c-9d0f-f93b3a245807",
+      "name": "Is Submission Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        544,
+        304
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "submission_valid",
+              "leftValue": "={{ $json.submission_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a79fabbb-ab02-48a4-8d1f-91622192b933",
+      "name": "Display Validation Error",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        544,
+        560
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "call_status",
+              "name": "call_status",
+              "value": "invalid_submission",
+              "type": "string"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "={{ $json.validation_errors.join(' ') }}",
+              "type": "string"
+            },
+            {
+              "id": "submission_id",
+              "name": "submission_id",
+              "value": "={{ $json.submission_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7eec1581-a632-48b7-bbe5-970a5b0c7c3f",
+      "name": "Consent Given",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1200,
+        304
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "call_consent",
+              "leftValue": "={{ $json.call_consent }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bf87c35a-c03e-4a84-b408-a2f6e0c86993",
+      "name": "Display Consent Not Granted",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1440,
+        560
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "call_status",
+              "name": "call_status",
+              "value": "consent_not_granted",
+              "type": "string"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "Enquiry saved successfully. No call was authorized because you did not grant automated call consent.",
+              "type": "string"
+            },
+            {
+              "id": "submission_id",
+              "name": "submission_id",
+              "value": "={{ $('Prepare Lead & Submission Key').item.json.submission_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "nodeGroups": [
+    {
+      "id": "submission-validation",
+      "name": "Validate submission",
+      "nodeNames": [
+        "Validate Submission",
+        "Is Submission Valid"
+      ],
+      "description": "Validates the stable UUID, E.164 phone, required details, and consent value before any backend write."
+    },
+    {
+      "id": "lead-intake-stage",
+      "name": "Create lead",
+      "nodeNames": [
+        "Prepare Lead & Submission Key",
+        "Create Lead Record"
+      ],
+      "description": "Carries the original UUID into the idempotent tenant-scoped lead creation request."
+    },
+    {
+      "id": "lead-call-stage",
+      "name": "Authorize call and track status",
+      "nodeNames": [
+        "Authorize Lead Call",
+        "Has Authorization Request ID",
+        "Read Lead Call Status",
+        "Is Lead Call Status Final",
+        "Wait Before Status Check",
+        "Display Submission Result"
+      ],
+      "description": "Uses the same UUID as the authorization idempotency key and safely polls status."
+    }
+  ],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  }
+}

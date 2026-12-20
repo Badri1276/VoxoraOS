@@ -1,0 +1,207 @@
+--- a/agent.py
++++ b/agent.py
+@@ -1,12 +1,16 @@
++import asyncio
++import hashlib
+ import json
+ import logging
+ import os
+ import sys
++import urllib.request
++from urllib.parse import quote
+ from dataclasses import dataclass
+ from pathlib import Path
+ 
+ from dotenv import load_dotenv
+-from livekit import agents
++from livekit import agents, rtc
+ from livekit.agents import Agent, AgentServer, AgentSession
+ from livekit.plugins import gnani, sarvam
+ 
+@@ -35,6 +39,7 @@
+ from models import Employee
+ from sqlalchemy import select
+ from knowledge_service import KnowledgeIndex, KnowledgePassage, load_employee_knowledge
++from automation_schema import is_valid_e164_phone
+ 
+ 
+ @dataclass(frozen=True)
+@@ -52,6 +57,7 @@
+     call_id: str | None = None
+     customer_name: str | None = None
+     customer_phone: str | None = None
++    business_number: str | None = None
+ 
+ 
+ server = AgentServer()
+@@ -66,6 +72,7 @@
+         call_id = metadata.get("call_id")
+         customer_name = metadata.get("customer_name")
+         customer_phone = metadata.get("customer_phone")
++        business_number = metadata.get("business_number")
+         if (
+             employee_id <= 0
+             or not isinstance(tenant_id, str)
+@@ -74,6 +81,11 @@
+         ):
+             raise ValueError
+         tenant_id = tenant_id.strip()
++        if direction == "inbound_sip" and (
++            not isinstance(business_number, str)
++            or not is_valid_e164_phone(business_number)
++        ):
++            raise ValueError
+         if direction == "outbound_recovery" and (
+             not isinstance(call_id, str) or not call_id.strip()
+             or not isinstance(customer_phone, str) or not customer_phone.strip()
+@@ -83,7 +95,7 @@
+             customer_name = None
+     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+         raise RuntimeError(
+-            "LiveKit dispatch metadata must include a positive employee_id and tenant_id"
++            "LiveKit dispatch metadata must include a positive employee_id and tenant_id"
+         ) from exc
+ 
+     with SessionLocal() as db:
+@@ -91,6 +103,7 @@
+             select(Employee).where(
+                 Employee.id == employee_id,
+                 Employee.tenant_id == tenant_id,
++                Employee.is_active.is_(True),
+             )
+         )
+         if employee is None:
+@@ -112,7 +125,97 @@
+             call_id=call_id.strip() if isinstance(call_id, str) else None,
+             customer_name=customer_name.strip() if customer_name else None,
+             customer_phone=customer_phone.strip() if isinstance(customer_phone, str) else None,
+-        )
++            business_number=business_number.strip() if isinstance(business_number, str) else None,
++        )
++
++
++def _backend_tenant_headers(tenant_id: str) -> dict[str, str]:
++    raw = os.getenv("VOXORA_TENANT_KEYS", "").strip()
++    try:
++        tenant_keys = json.loads(raw) if raw else {}
++    except json.JSONDecodeError as exc:
++        raise RuntimeError("Worker tenant credentials are misconfigured") from exc
++    if not isinstance(tenant_keys, dict):
++        raise RuntimeError("Worker tenant credentials are misconfigured")
++    key = tenant_keys.get(tenant_id)
++    production = os.getenv("VOXORA_ENVIRONMENT", "development").strip().lower() == "production"
++    if not key and (tenant_id != "default" or production):
++        raise RuntimeError("Worker tenant credential is unavailable")
++    headers = {"Content-Type": "application/json", "X-Voxora-Tenant-Id": tenant_id}
++    if key:
++        headers["X-Voxora-Tenant-Key"] = key
++    return headers
++
++
++def _backend_post_sync(path: str, payload: dict, tenant_id: str) -> dict:
++    base_url = os.getenv("VOXORA_BACKEND_API_URL", "").strip().rstrip("/")
++    if not base_url:
++        raise RuntimeError("VOXORA_BACKEND_API_URL is required for inbound call records")
++    request = urllib.request.Request(
++        f"{base_url}/{path.lstrip('/')}",
++        data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
++        headers=_backend_tenant_headers(tenant_id),
++        method="POST",
++    )
++    with urllib.request.urlopen(request, timeout=10) as response:
++        body = response.read()
++        return json.loads(body.decode("utf-8")) if body else {}
++
++
++async def _backend_post(path: str, payload: dict, tenant_id: str, stage: str) -> dict | None:
++    try:
++        return await asyncio.to_thread(_backend_post_sync, path, payload, tenant_id)
++    except Exception:
++        logger.warning("inbound_backend_request_failed stage=%s", stage)
++        return None
++
++
++async def _start_inbound_call(ctx: agents.JobContext, employee: EmployeeConfig) -> dict | None:
++    await ctx.connect()
++    participant = await ctx.wait_for_participant()
++    if participant.kind != rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
++        logger.warning("inbound_sip_context_rejected reason=participant_not_sip")
++        ctx.shutdown(reason="inbound SIP participant required")
++        return None
++    attrs = participant.attributes or {}
++    caller_phone = attrs.get("sip.phoneNumber")
++    business_number = attrs.get("sip.trunkPhoneNumber")
++    if (
++        not is_valid_e164_phone(caller_phone)
++        or not is_valid_e164_phone(business_number)
++        or business_number != employee.business_number
++    ):
++        logger.warning("inbound_sip_context_rejected reason=phone_or_business_mapping_invalid")
++        ctx.shutdown(reason="inbound SIP number mapping invalid")
++        return None
++    sip_call_id = attrs.get("sip.callIDFull") or attrs.get("sip.callID")
++    if not isinstance(sip_call_id, str) or not sip_call_id.strip():
++        logger.warning("inbound_sip_context_rejected reason=call_id_missing")
++        ctx.shutdown(reason="inbound SIP call ID unavailable")
++        return None
++    call_id = "sip-" + hashlib.sha256(
++        f"{employee.tenant_id}:{sip_call_id.strip()}".encode("utf-8")
++    ).hexdigest()
++    result = await _backend_post(
++        "api/calls/start",
++        {"call_id": call_id, "employee_id": employee.id, "customer_phone": caller_phone},
++        employee.tenant_id,
++        "start",
++    )
++    if result is None:
++        logger.warning("inbound_call_record_unavailable; closing SIP session")
++        ctx.shutdown(reason="inbound call record unavailable")
++        return None
++    return {"call_id": call_id, "status": "failed", "employee_id": employee.id, "tenant_id": employee.tenant_id}
++
++
++async def _finish_inbound_call(call: dict) -> None:
++    await _backend_post(
++        f"api/calls/{quote(call['call_id'], safe='')}/finish",
++        {"employee_id": call["employee_id"], "status": call["status"], "transcript": []},
++        call["tenant_id"],
++        "finish",
++    )
+ 
+ 
+ class VoxoraEmployeeAgent(Agent):
+@@ -164,6 +265,12 @@
+ )
+ async def entrypoint(ctx: agents.JobContext):
+     employee = employee_for_job(ctx)
++    inbound_call = None
++    if employee.direction == "inbound_sip":
++        inbound_call = await _start_inbound_call(ctx, employee)
++        if inbound_call is None:
++            return
++        ctx.add_shutdown_callback(lambda: _finish_inbound_call(inbound_call))
+     telugu_mixing = is_telugu_code_mixing(
+         employee.language, employee.code_mixing
+     )
+@@ -228,10 +335,17 @@
+             safe_diagnostic_markers(event.transcript),
+         )
+ 
+-    await session.start(
+-        agent=VoxoraEmployeeAgent(employee, language_guidance),
+-        room=ctx.room,
+-    )
++    try:
++        await session.start(
++            agent=VoxoraEmployeeAgent(employee, language_guidance),
++            room=ctx.room,
++        )
++        if inbound_call is not None:
++            inbound_call["status"] = "completed"
++    except Exception:
++        if inbound_call is not None:
++            inbound_call["status"] = "failed"
++        raise
+ 
+     callback_context = ""
+     if employee.direction == "outbound_recovery":

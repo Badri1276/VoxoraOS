@@ -1,0 +1,289 @@
+{
+  "name": "LOCAL TEST - VoxoraOS Central Gateway",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voxoraos/events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true,
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "6450be4b-abc6-43bd-bdf6-e07ba65a92b0",
+      "name": "Local VoxoraOS Event Receiver",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "baadb87e-ef36-44cf-9060-8b3191ef812f",
+      "notes": "Local-only signed event ingress. Only call.missed is forwarded to the local intercepted Rescue copy."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first();\nconst headers = item.json.headers || {};\nconst supplied = headers['x-voxora-signature'] || headers['X-Voxora-Signature'];\nconst signatureFormatValid = typeof supplied === 'string' && /^sha256=[0-9a-f]{64}$/.test(supplied);\nconst event = item.json.body;\nconst object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);\nconst nonempty = (v) => typeof v === 'string' && v.trim().length > 0;\nconst envelopeValid = object(event) && event.schema_version === '1.0' && nonempty(event.event_id) && nonempty(event.event_key) && nonempty(event.tenant_id) && nonempty(event.event_type) && nonempty(event.source) && nonempty(event.occurred_at) && !Number.isNaN(Date.parse(event.occurred_at)) && object(event.data);\nconst missedCallValid = envelopeValid && event.event_type === 'call.missed' && event.data.tenant_id === event.tenant_id && nonempty(event.data.call_id) && Number.isInteger(event.data.employee_id) && event.data.employee_id > 0 && event.data.status === 'missed' && typeof event.data.phone === 'string' && /^\\+[1-9]\\d{7,14}$/.test(event.data.phone.trim());\nreturn [{ json: { signatureFormatValid, envelopeValid, missedCallValid, event, signature: supplied }, binary: item.binary }];"
+      },
+      "id": "383382cb-bdf0-4f8b-95d3-bd8f3ae14d7b",
+      "name": "Verify HMAC and canonical call.missed envelope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "dataPropertyName": "hmacDigest",
+        "binaryData": true
+      },
+      "id": "caecc7ac-2a04-4f0d-9e67-c8c2a21169ca",
+      "name": "Calculate Raw Body HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "notes": "Assign the dedicated local-only Crypto credential before testing."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first();\nconst supplied = item.json.signature, calculated = item.json.hmacDigest;\nconst expected = typeof calculated === 'string' ? 'sha256=' + calculated : '';\nlet signatureValid = item.json.signatureFormatValid === true && supplied.length === expected.length;\nif (signatureValid) { let diff = 0; for (let i = 0; i < supplied.length; i++) diff |= supplied.charCodeAt(i) ^ expected.charCodeAt(i); signatureValid = diff === 0; }\nconst responseCode = !signatureValid ? 401 : !item.json.envelopeValid ? 400 : !item.json.missedCallValid ? 422 : 202;\nconst error = !signatureValid ? 'Invalid or missing signature' : !item.json.envelopeValid ? 'Malformed canonical event envelope' : !item.json.missedCallValid ? 'Unsupported event type or invalid missed-call data' : null;\nreturn [{ json: { ...item.json, signatureValid, responseCode, error }, binary: item.binary }];"
+      },
+      "id": "667313c0-16c9-4264-81f8-2b91c1a33907",
+      "name": "Compare HMAC and event validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.signatureValid && $json.envelopeValid && $json.missedCallValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c33e428c-c994-47bd-a159-a63f5d7d0608",
+      "name": "Signature and event valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/voxoraos/missed-call-rescue-local",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Voxora-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "response": {
+            "responseFormat": "json"
+          }
+        }
+      },
+      "id": "43cb0eaf-3487-4fb5-be6c-45fd16782027",
+      "name": "Forward signed raw event to local Rescue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -80
+      ],
+      "onError": "continueErrorOutput",
+      "notes": "Same n8n container loopback; sends the original signed bytes, not reserialized JSON."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": {
+          "accepted": true,
+          "event_type": "call.missed"
+        },
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "aefd3913-d0e0-47d7-ac55-bb66d7b263e9",
+      "name": "Accept delivered call.missed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { accepted: false, error: $json.error } }}",
+        "options": {
+          "responseCode": "={{ $json.responseCode }}"
+        }
+      },
+      "id": "479c456c-b983-4430-8a3d-29fe1093cc4a",
+      "name": "Reject invalid signature or event",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1200,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": {
+          "accepted": false,
+          "error": "Local Rescue delivery failed"
+        },
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "1bda04d4-8e64-4b35-a324-9758ab56a15c",
+      "name": "Reject local Rescue delivery failure",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Local VoxoraOS Event Receiver": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC and canonical call.missed envelope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC and canonical call.missed envelope": {
+      "main": [
+        [
+          {
+            "node": "Calculate Raw Body HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Raw Body HMAC": {
+      "main": [
+        [
+          {
+            "node": "Compare HMAC and event validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare HMAC and event validation": {
+      "main": [
+        [
+          {
+            "node": "Signature and event valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature and event valid?": {
+      "main": [
+        [
+          {
+            "node": "Forward signed raw event to local Rescue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject invalid signature or event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward signed raw event to local Rescue": {
+      "main": [
+        [
+          {
+            "node": "Accept delivered call.missed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject local Rescue delivery failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "6bad5f0d-404e-4205-93bc-7c9ce53c99b0",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

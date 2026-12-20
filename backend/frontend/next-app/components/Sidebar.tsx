@@ -20,15 +20,15 @@ export function Sidebar({ open, onClose }: SidebarProps) {
   return (
     <>
       <aside className={`sidebar${open ? " is-open" : ""}`} aria-label="Main navigation">
-        <a className="brand" href="#home" aria-label="VoxoraOS home" onClick={onClose}>
+        <Link className="brand" href="/workspace" aria-label="VoxoraOS workspace" onClick={onClose}>
           <span className="brand-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 10v12M12 6v20M17 11v10M22 4v24M27 12v8" /></svg></span>
           <span className="brand-name">voxora<span>OS</span></span>
-        </a>
+        </Link>
         <div className="workspace-switcher"><div className="workspace-avatar">V</div><div className="workspace-copy"><strong>Your workspace</strong><span>VoxoraOS workspace</span></div><span className="icon-button workspace-more" aria-hidden="true"><Icon name="more" /></span></div>
         <div className="nav-label">WORKSPACE</div>
         <nav className="nav-list">
           {workspaceItems.map((item) => item.label === "Overview" ? (
-            <Link className={`nav-item${pathname === "/" ? " is-active" : ""}`} href="/" aria-current={pathname === "/" ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
+            <Link className={`nav-item${pathname === "/workspace" ? " is-active" : ""}`} href="/workspace" aria-current={pathname === "/workspace" ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span></Link>
           ) : item.label === "Voice employees" ? (
             <Link className={`nav-item${pathname.startsWith("/employees") ? " is-active" : ""}`} href="/employees" aria-current={pathname.startsWith("/employees") ? "page" : undefined} key={item.label} onClick={onClose}><Icon name={item.icon} /><span>{item.label}</span><span className="nav-count">{status === "success" ? employees.length : status === "loading" ? "…" : "—"}</span></Link>
           ) : item.label === "Call activity" ? (

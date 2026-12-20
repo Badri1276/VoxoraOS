@@ -1,0 +1,136 @@
+diff --git a/agent.py b/agent.py
+--- a/agent.py
++++ b/agent.py
+@@ -33,12 +33,14 @@
+ 
+ from database import SessionLocal
+ from models import Employee
++from sqlalchemy import select
+ from knowledge_service import KnowledgeIndex, KnowledgePassage, load_employee_knowledge
+ 
+ 
+ @dataclass(frozen=True)
+ class EmployeeConfig:
+     id: int
++    tenant_id: str
+     name: str
+     role: str
+     instructions: str
+@@ -55,20 +57,35 @@
+     try:
+         metadata = json.loads(job.job.metadata or "{}")
+         employee_id = int(metadata["employee_id"])
+-        if employee_id <= 0:
++        tenant_id = metadata["tenant_id"]
++        if (
++            employee_id <= 0
++            or not isinstance(tenant_id, str)
++            or not tenant_id.strip()
++            or len(tenant_id.strip()) > 80
++        ):
+             raise ValueError
++        tenant_id = tenant_id.strip()
+     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+         raise RuntimeError(
+-            "LiveKit dispatch metadata must include a positive employee_id"
++            "LiveKit dispatch metadata must include a positive employee_id and tenant_id"
+         ) from exc
+ 
+     with SessionLocal() as db:
+-        employee = db.get(Employee, employee_id)
++        employee = db.scalar(
++            select(Employee).where(
++                Employee.id == employee_id,
++                Employee.tenant_id == tenant_id,
++            )
++        )
+         if employee is None:
+-            raise RuntimeError(f"VoxoraOS employee {employee_id} was not found")
++            raise RuntimeError(
++                "VoxoraOS employee was not found for this tenant"
++            )
+ 
+         return EmployeeConfig(
+             id=employee.id,
++            tenant_id=tenant_id,
+             name=employee.name,
+             role=employee.role,
+             instructions=employee.instructions,
+@@ -77,7 +94,6 @@
+             voice=employee.voice,
+             knowledge=load_employee_knowledge(db, employee_id),
+         )
+-
+ 
+ 
+ class VoxoraEmployeeAgent(Agent):
+
+diff --git a/tests/test_tenant_isolation.py b/tests/test_tenant_isolation.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_tenant_isolation.py
+@@ -0,0 +1,64 @@
++import json
++import unittest
++from types import SimpleNamespace
++from unittest.mock import patch
++
++from sqlalchemy import create_engine
++from sqlalchemy.orm import sessionmaker
++
++import agent
++from models import Employee
++
++
++class EmployeeTenantIsolationTests(unittest.TestCase):
++    def setUp(self):
++        self.engine = create_engine("sqlite://")
++        Employee.__table__.create(self.engine)
++        self.test_sessions = sessionmaker(bind=self.engine)
++        with self.test_sessions.begin() as db:
++            db.add(
++                Employee(
++                    id=41,
++                    tenant_id="tenant-a",
++                    name="Test Employee",
++                    role="Assistant",
++                    instructions="Test instructions",
++                    language="en-US",
++                    code_mixing=False,
++                    voice="TestVoice",
++                )
++            )
++
++    def tearDown(self):
++        self.engine.dispose()
++
++    @staticmethod
++    def job(metadata):
++        return SimpleNamespace(
++            job=SimpleNamespace(metadata=json.dumps(metadata))
++        )
++
++    def test_employee_lookup_requires_matching_tenant(self):
++        with (
++            patch.object(agent, "SessionLocal", self.test_sessions),
++            patch.object(agent, "load_employee_knowledge", return_value=()),
++        ):
++            employee = agent.employee_for_job(
++                self.job({"employee_id": 41, "tenant_id": "tenant-a"})
++            )
++            self.assertEqual(employee.tenant_id, "tenant-a")
++
++            with self.assertRaisesRegex(
++                RuntimeError, "employee was not found for this tenant"
++            ):
++                agent.employee_for_job(
++                    self.job({"employee_id": 41, "tenant_id": "tenant-b"})
++                )
++
++    def test_missing_tenant_id_fails_before_employee_lookup(self):
++        with self.assertRaisesRegex(RuntimeError, "employee_id and tenant_id"):
++            agent.employee_for_job(self.job({"employee_id": 41}))
++
++
++if __name__ == "__main__":
++    unittest.main()

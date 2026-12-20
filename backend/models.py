@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Table, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Table, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
@@ -35,6 +35,8 @@ class Employee(Base):
     )
     code_mixing: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     voice: Mapped[str] = mapped_column(String(80), nullable=False, default="Nalini")
+    tts_model: Mapped[str] = mapped_column(String(32), nullable=False, default="timbre-v2.5")
+    stt_model: Mapped[str] = mapped_column(String(32), nullable=False, default="prisma-v3.0")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
@@ -98,6 +100,15 @@ class Lead(Base):
     """Customer lead captured by a VoxoraOS employee."""
 
     __tablename__ = "leads"
+    __table_args__ = (
+        Index(
+            "uq_leads_tenant_employee_conversation",
+            "tenant_id",
+            "employee_id",
+            "conversation_id",
+            unique=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String(80), nullable=False, default="default", index=True)
@@ -220,6 +231,7 @@ class CallRecoveryPolicy(Base):
 
     tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    lead_outbound_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     timezone: Mapped[str] = mapped_column(String(80), nullable=False)
     weekdays: Mapped[str] = mapped_column(String(32), nullable=False, default="0,1,2,3,4")
     start_local: Mapped[str] = mapped_column(String(5), nullable=False, default="09:00")
@@ -269,4 +281,62 @@ class CallRecoveryJob(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(80), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class LeadCallAuthorization(Base):
+    """Immutable consent evidence and tenant-scoped idempotency for lead calls."""
+
+    __tablename__ = "lead_call_authorizations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_lead_call_auth_tenant_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    tenant_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("leads.id"), nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    call_id: Mapped[str | None] = mapped_column(ForeignKey("call_records.call_id"), nullable=True, unique=True)
+    customer_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    destination_phone: Mapped[str] = mapped_column(String(30), nullable=False)
+    enquiry_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consent_granted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    consent_captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consent_source: Mapped[str] = mapped_column(String(120), nullable=False)
+    consent_text: Mapped[str] = mapped_column(Text, nullable=False)
+    consent_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    authorization_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    authorization_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class LeadCallJob(Base):
+    """Recoverable lead-form outbound job, separate from missed-call recovery."""
+
+    __tablename__ = "lead_call_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    authorization_id: Mapped[int] = mapped_column(
+        ForeignKey("lead_call_authorizations.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    tenant_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    call_id: Mapped[str] = mapped_column(ForeignKey("call_records.call_id"), nullable=False, unique=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("leads.id"), nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    destination_phone: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="authorized", index=True)
+    dispatch_phase: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    room_name: Mapped[str | None] = mapped_column(String(180), nullable=True, unique=True)
+    participant_identity: Mapped[str | None] = mapped_column(String(180), nullable=True, unique=True)
+    sip_call_id: Mapped[str | None] = mapped_column(String(180), nullable=True, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)

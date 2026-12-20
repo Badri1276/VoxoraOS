@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEmployees } from "@/components/EmployeeProvider";
-import { deleteEmployee, updateEmployee, type Employee, type EmployeeUpdateInput } from "@/lib/api";
+import { deleteEmployee, getTtsOptions, updateEmployee, type Employee, type EmployeeUpdateInput, type TtsOptions } from "@/lib/api";
 import { validateEmployeeFields } from "@/lib/employeeValidation";
 
 function formatDate(value: string) {
@@ -28,6 +28,8 @@ function employeeDraft(employee: Employee): EmployeeUpdateInput {
     language: employee.language,
     code_mixing: employee.code_mixing,
     voice: employee.voice,
+    tts_model: employee.tts_model,
+    stt_model: employee.stt_model,
   };
 }
 
@@ -35,11 +37,13 @@ function EmployeeFields({
   employee,
   errors,
   disabled,
+  ttsOptions,
   onChange,
 }: {
   employee: EmployeeUpdateInput;
   errors: Record<string, string>;
   disabled: boolean;
+  ttsOptions: TtsOptions | null;
   onChange: (field: keyof EmployeeUpdateInput, value: string | boolean) => void;
 }) {
   const languages: [string, string][] = [
@@ -48,10 +52,18 @@ function EmployeeFields({
     ["Kannada", "kn-IN"], ["Telugu", "te-IN"], ["Tamil", "ta-IN"],
     ["Malayalam", "ml-IN"],
   ];
-  const voices = ["Nalini"];
+  const model = employee.tts_model ?? "timbre-v2.5";
+  const sttModel = employee.stt_model ?? "prisma-v2.5";
+  const voices = ttsOptions?.models.find((item) => item.id === model)?.voices ?? [];
 
   return (
     <>
+      <div className="employee-detail-field">
+        <label htmlFor="detail-stt-model">Speech recognition model</label>
+        <select id="detail-stt-model" value={sttModel} onChange={(event) => onChange("stt_model", event.target.value as Employee["stt_model"])} disabled={disabled}>
+          <option value="prisma-v2.5">Gnani Prisma v2.5</option><option value="prisma-v3.0">Gnani Prisma v3.0</option>
+        </select>
+      </div>
       <div className="employee-detail-field">
         <label htmlFor="detail-name">Name</label>
         <input
@@ -108,6 +120,12 @@ function EmployeeFields({
         {errors.language && <small className="field-error" id="detail-language-error">{errors.language}</small>}
       </div>
       <div className="employee-detail-field">
+        <label htmlFor="detail-tts-model">TTS model</label>
+        <select id="detail-tts-model" value={model} onChange={(event) => onChange("tts_model", event.target.value as Employee["tts_model"])} disabled={disabled || !ttsOptions}>
+          <option value="timbre-v2.5">Gnani Timbre v2.5</option><option value="timbre-v3.0">Gnani Timbre v3.0</option>
+        </select>
+      </div>
+      <div className="employee-detail-field">
         <label htmlFor="detail-voice">Voice</label>
         <select
           id="detail-voice"
@@ -115,10 +133,10 @@ function EmployeeFields({
           onChange={(event) => onChange("voice", event.target.value)}
           aria-invalid={Boolean(errors.voice)}
           aria-describedby={errors.voice ? "detail-voice-error" : undefined}
-          disabled={disabled}
+          disabled={disabled || !ttsOptions}
         >
-          {!voices.includes(employee.voice ?? "") && employee.voice && <option value={employee.voice}>Current ({employee.voice})</option>}
-          {voices.map((voice) => <option key={voice} value={voice}>{voice}</option>)}
+          {!voices.some((item) => item.id === employee.voice) && employee.voice && <option value={employee.voice} disabled>Current: {employee.voice} (choose a compatible voice)</option>}
+          {voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.id} — {voice.language}</option>)}
         </select>
         {errors.voice && <small className="field-error" id="detail-voice-error">{errors.voice}</small>}
       </div>
@@ -150,6 +168,8 @@ export function EmployeeDetails({ employeeId }: { employeeId: number }) {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [ttsOptions, setTtsOptions] = useState<TtsOptions | null>(null);
+  useEffect(() => { getTtsOptions().then(setTtsOptions).catch(() => setTtsOptions(null)); }, []);
   const savingRef = useRef(false);
   const routeEmployeeIdRef = useRef(employeeId);
   const initializedEmployeeIdRef = useRef<number | null>(null);
@@ -213,6 +233,8 @@ export function EmployeeDetails({ employeeId }: { employeeId: number }) {
       language: (draft.language ?? "").trim(),
       code_mixing: draft.code_mixing ?? false,
       voice: (draft.voice ?? "").trim(),
+      tts_model: draft.tts_model ?? "timbre-v2.5",
+      stt_model: draft.stt_model ?? "prisma-v2.5",
     };
     const nextErrors = validateEmployeeFields({
       name: payload.name ?? "",
@@ -239,6 +261,8 @@ export function EmployeeDetails({ employeeId }: { employeeId: number }) {
     }
     if (payload.code_mixing !== employee.code_mixing) changed.code_mixing = payload.code_mixing;
     if (draft.voice !== employee.voice && payload.voice !== employee.voice) changed.voice = payload.voice;
+    if (payload.tts_model !== employee.tts_model) changed.tts_model = payload.tts_model;
+    if (payload.stt_model !== employee.stt_model) changed.stt_model = payload.stt_model;
 
     if (Object.keys(changed).length === 0) {
       setEditing(false);
@@ -318,7 +342,7 @@ export function EmployeeDetails({ employeeId }: { employeeId: number }) {
           {editing && draft ? (
             <form className="employee-detail-card employee-detail-form" onSubmit={save}>
               <div className="activity-heading"><div><h2>Edit employee</h2><p>Changes are saved to this employee’s existing configuration.</p></div></div>
-              <div className="employee-detail-fields"><EmployeeFields employee={draft} errors={errors} disabled={saving || deleting} onChange={updateField} /></div>
+              <div className="employee-detail-fields"><EmployeeFields employee={draft} errors={errors} disabled={saving || deleting} onChange={updateField} ttsOptions={ttsOptions} /></div>
               <div className="form-actions employee-edit-actions">
                 <button className="button button-danger" type="button" onClick={() => void deleteCurrentEmployee()} disabled={saving || deleting}>{deleting ? "Deleting…" : "Delete employee"}</button>
                 <button className="button button-secondary" type="button" onClick={cancelEditing} disabled={saving || deleting}>Cancel</button>
@@ -332,6 +356,8 @@ export function EmployeeDetails({ employeeId }: { employeeId: number }) {
                 <div><dt>Name</dt><dd>{employee.name}</dd></div>
                 <div><dt>Role</dt><dd>{employee.role}</dd></div>
                 <div><dt>Language</dt><dd>{employee.language}</dd></div>
+                <div><dt>TTS model</dt><dd>{employee.tts_model}</dd></div>
+                <div><dt>STT model</dt><dd>{employee.stt_model}</dd></div>
                 <div><dt>Voice</dt><dd>{employee.voice}</dd></div>
                 <div><dt>Code mixing</dt><dd>{employee.code_mixing ? "Enabled" : "Disabled"}</dd></div>
                 <div><dt>Created</dt><dd>{formatDate(employee.created_at)}</dd></div>

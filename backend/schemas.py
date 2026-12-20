@@ -13,7 +13,9 @@ class EmployeeCreate(BaseModel):
     instructions: str = Field(min_length=1, max_length=5000)
     language: str = Field(default="te-IN", min_length=2, max_length=35)
     code_mixing: StrictBool = False
-    voice: str = Field(default="Nalini", min_length=1, max_length=80)
+    voice: str = Field(default="Shivani", min_length=1, max_length=80)
+    tts_model: str | None = Field(default=None, pattern=r"^timbre-v(?:2\.5|3\.0)$")
+    stt_model: str = Field(default="prisma-v3.0", pattern=r"^prisma-v(?:2\.5|3\.0)$")
 
 
 class EmployeeUpdate(BaseModel):
@@ -25,6 +27,8 @@ class EmployeeUpdate(BaseModel):
     language: str | None = Field(default=None, min_length=2, max_length=35)
     code_mixing: StrictBool | None = None
     voice: str | None = Field(default=None, min_length=1, max_length=80)
+    tts_model: str | None = Field(default=None, pattern=r"^timbre-v(?:2\.5|3\.0)$")
+    stt_model: str | None = Field(default=None, pattern=r"^prisma-v(?:2\.5|3\.0)$")
 
 
 class EmployeeRead(BaseModel):
@@ -37,6 +41,8 @@ class EmployeeRead(BaseModel):
     language: str
     code_mixing: bool
     voice: str
+    tts_model: str = "timbre-v2.5"
+    stt_model: str = "prisma-v3.0"
     is_active: bool = True
     created_at: datetime
     updated_at: datetime

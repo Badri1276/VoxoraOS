@@ -1,0 +1,72 @@
+--- a/agent.py
++++ b/agent.py
+@@ -48,6 +48,10 @@
+     code_mixing: bool
+     voice: str
+     knowledge: tuple[KnowledgePassage, ...]
++    direction: str | None = None
++    call_id: str | None = None
++    customer_name: str | None = None
++    customer_phone: str | None = None
+ 
+ 
+ server = AgentServer()
+@@ -58,6 +62,10 @@
+         metadata = json.loads(job.job.metadata or "{}")
+         employee_id = int(metadata["employee_id"])
+         tenant_id = metadata["tenant_id"]
++        direction = metadata.get("direction")
++        call_id = metadata.get("call_id")
++        customer_name = metadata.get("customer_name")
++        customer_phone = metadata.get("customer_phone")
+         if (
+             employee_id <= 0
+             or not isinstance(tenant_id, str)
+@@ -66,6 +74,13 @@
+         ):
+             raise ValueError
+         tenant_id = tenant_id.strip()
++        if direction == "outbound_recovery" and (
++            not isinstance(call_id, str) or not call_id.strip()
++            or not isinstance(customer_phone, str) or not customer_phone.strip()
++        ):
++            raise ValueError
++        if customer_name is not None and not isinstance(customer_name, str):
++            customer_name = None
+     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+         raise RuntimeError(
+             "LiveKit dispatch metadata must include a positive employee_id and tenant_id"
+@@ -93,6 +108,10 @@
+             code_mixing=employee.code_mixing,
+             voice=employee.voice,
+             knowledge=load_employee_knowledge(db, employee_id),
++            direction=direction,
++            call_id=call_id.strip() if isinstance(call_id, str) else None,
++            customer_name=customer_name.strip() if customer_name else None,
++            customer_phone=customer_phone.strip() if isinstance(customer_phone, str) else None,
+         )
+ 
+ 
+@@ -214,11 +233,21 @@
+         room=ctx.room,
+     )
+ 
++    callback_context = ""
++    if employee.direction == "outbound_recovery":
++        callback_context = (
++            " This is a callback about a missed call. "
++            f"Call ID: {employee.call_id}. "
++            f"Customer name: {employee.customer_name or 'not provided'}. "
++            f"Customer phone: {employee.customer_phone}. "
++            "Use the name naturally if provided; never read the phone number aloud "
++            "or invent customer details."
++        )
+     await session.generate_reply(
+         instructions=(
+             f"Greet the user briefly in {employee.language}, "
+             f"introduce yourself as {employee.name}, "
+-            f"the {employee.role}."
++            f"the {employee.role}.{callback_context}"
+         )
+     )
+ 
