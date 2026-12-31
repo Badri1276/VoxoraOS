@@ -1,4 +1,3 @@
-[README.md](https://github.com/user-attachments/files/37052372/README.md)
 # VoxoraOS
 
 An AI voice-employee platform. A business describes the role it needs, VoxoraOS turns that into a configurable AI agent, and that agent can hold a phone call in an Indian language. The call becomes a transcript, a summary and a structured lead, and the lead can drive workflow automation.
